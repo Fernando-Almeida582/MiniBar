@@ -6,12 +6,16 @@
 
 Um widget de mídia para Windows 10 e 11 com controles junto à barra de tarefas, letras sincronizadas, temas e informações de bateria. O MiniBar controla a sessão de mídia que os aplicativos disponibilizam ao Windows, incluindo Spotify e navegadores compatíveis.
 
-**Versão atual: 1.5.3.** Anteriormente chamado **Meu Player**.
+**Versão estável em .NET: 1.5.6.** Anteriormente chamado **Meu Player**.
+
+## Edição Rust
+
+A [versão Rust 2.0.8](https://github.com/Fernando-Almeida582/MiniBar/releases/tag/v2.0.8) está disponível como pré-release para Windows x64. Ela usa APIs nativas do Windows e dispensa o runtime .NET. Consulte o [código e o guia de compilação](Rust/README.md).
 
 ## Baixar e executar
 
 1. Abra a [release mais recente](https://github.com/Fernando-Almeida582/MiniBar/releases/latest).
-2. Baixe `MiniBar-1.5.3-Windows-x64.zip` e extraia **todo** o conteúdo em uma pasta.
+2. Baixe `MiniBar-1.5.6-DotNet-Windows-x64.zip` e extraia **todo** o conteúdo em uma pasta.
 3. Instale o [.NET Desktop Runtime 10 x64](https://dotnet.microsoft.com/en-us/download/dotnet/10.0), caso ainda não esteja instalado.
 4. Execute **MiniBar.exe**. Clique com o botão direito no widget ou no ícone da bandeja para abrir as opções.
 
@@ -81,7 +85,7 @@ O aplicativo usa as permissões da conta atual. Não inclui telemetria, atualiza
 O projeto utiliza **C#, WPF, .NET 10 e as APIs do SDK do Windows**, sem pacotes de terceiros. Instale o .NET 10 SDK para Windows e execute na pasta do fonte:
 
 ```powershell
-dotnet publish .\MeuPlayer.csproj -c Release --self-contained false -o .\publicacao
+dotnet publish .\App\MeuPlayer.csproj -c Release --self-contained false -o .\publicacao
 ```
 
 O arquivo do projeto e o namespace ainda usam o identificador histórico `MeuPlayer`; os metadados e o assembly são **MiniBar**. A pasta `publicacao` contém `MiniBar.exe` e seus arquivos de suporte; distribua-os juntos.

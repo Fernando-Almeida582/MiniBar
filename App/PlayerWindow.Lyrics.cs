@@ -11,6 +11,27 @@ public partial class PlayerWindow
 {
     private InlineLyrics? inlineLyrics;
     private string trackTitle = "Sem mídia ativa";
+    private string? measuredTitle;
+    private double measuredTitleDpi;
+    private double preferredTitleWidth = 143;
+    private double TitleWidth()
+    {
+        double dpi = VisualTreeHelper.GetDpi(Track).PixelsPerDip;
+        if (measuredTitle != trackTitle || measuredTitleDpi != dpi)
+        {
+            preferredTitleWidth = MeasureTitleWidth(Track, trackTitle);
+            measuredTitle = trackTitle;
+            measuredTitleDpi = dpi;
+        }
+        return preferredTitleWidth;
+    }
+    internal static double MeasureTitleWidth(TextBlock text, string title)
+    {
+        var measured = new FormattedText(title, CultureInfo.CurrentUICulture, text.FlowDirection,
+            new Typeface(text.FontFamily, text.FontStyle, text.FontWeight, text.FontStretch),
+            text.FontSize, Brushes.White, VisualTreeHelper.GetDpi(text).PixelsPerDip);
+        return Math.Clamp(Math.Ceiling(measured.WidthIncludingTrailingWhitespace) + 6, 143, 4096);
+    }
     private string? lyricLine;
     private string? lyricTrackKey;
     private double preferredLyricWidth = 235;
@@ -80,7 +101,19 @@ public partial class PlayerWindow
 
     private void UpdateTrackWidth()
     {
-        if (floating) MediaText.Width = vertical ? 108 : lyricLine is null ? 143 : 235;
+        if (floating)
+        {
+            if (vertical) { MediaText.Width = 108; return; }
+            double desired = lyricLine is null ? TitleWidth() : 235;
+            var work = screen?.Work ?? Native.MainScreen()?.Work;
+            if (work is { } area)
+            {
+                double dpi = VisualTreeHelper.GetDpi(this).DpiScaleX;
+                double fixedWidth = Math.Max(0, ActualWidth - MediaText.ActualWidth);
+                desired = Math.Min(desired, Math.Max(55, (area.Right - area.Left) / dpi - fixedWidth - 16));
+            }
+            MediaText.Width = desired;
+        }
         else Place();
     }
 }

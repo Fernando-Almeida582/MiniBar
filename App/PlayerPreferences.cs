@@ -16,6 +16,7 @@ internal sealed class PlayerPreferences
     public bool DockRight { get; set; }
     public bool ShowTrackLyrics { get; set; }
     public bool HideInFullScreen { get; set; } = true;
+    public bool UniformMonitorSize { get; set; } = true;
     public int Theme { get; set; }
     public int? X { get; set; }
     public int? Y { get; set; }

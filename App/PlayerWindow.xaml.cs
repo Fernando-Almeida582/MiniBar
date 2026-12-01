@@ -48,6 +48,7 @@ public partial class PlayerWindow : Window
     private PlayerWindow(PlayerWindow? controller, Native.Display? display)
     {
         InitializeComponent();
+        DpiChanged += (_, _) => Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(Place));
         ContextMenuOpening += (_, _) =>
         {
             (controller ?? this).seekFlyout?.Close();
@@ -163,9 +164,12 @@ public partial class PlayerWindow : Window
             var metadata = await session.TryGetMediaPropertiesAsync();
             if (closed) return;
             if (!mediaVisible) return;
-            trackTitle = LimitText(metadata.Title, "Mídia ativa");
+            string nextTitle = LimitText(metadata.Title, "Mídia ativa", 2048);
+            bool titleChanged = trackTitle != nextTitle;
+            trackTitle = nextTitle;
             UpdateMediaTools(session, metadata, playback);
             Track.Text = lyricLine ?? trackTitle;
+            if (titleChanged) UpdateTrackWidth();
             Artist.Text = LimitText(metadata.Artist, "Sessão do Windows");
             mediaSourceId = session.SourceAppUserModelId;
             mediaSourceTitle = metadata.Title ?? "";
@@ -203,11 +207,11 @@ public partial class PlayerWindow : Window
         finally { refreshingMedia = false; }
     }
 
-    private static string LimitText(string? text, string fallback)
+    private static string LimitText(string? text, string fallback, int limit = 180)
     {
         if (string.IsNullOrWhiteSpace(text)) return fallback;
         string singleLine = text.Replace('\r', ' ').Replace('\n', ' ').Trim();
-        return singleLine.Length > 180 ? singleLine[..180] + "…" : singleLine;
+        return singleLine.Length > limit ? singleLine[..limit] + "…" : singleLine;
     }
 
     private void SetControls(GlobalSystemMediaTransportControlsSessionPlaybackInfo? info, string? source = null)
@@ -466,33 +470,35 @@ public partial class PlayerWindow : Window
         }
         if (!IsVisible) Show();
         var dpi = System.Windows.Media.VisualTreeHelper.GetDpi(this);
+        UpdateMonitorScale(dpi.DpiScaleY, area.Bounds, area.Work);
+        double visualScale = dpi.DpiScaleX * uniformScale;
         int width = (int)Math.Ceiling(ActualWidth * dpi.DpiScaleX);
         int height = (int)Math.Ceiling(ActualHeight * dpi.DpiScaleY);
         if (width < 1 || height < 1) return;
 
         if (!floating)
         {
-            double preferredText = lyricLine is null ? 143 : preferredLyricWidth;
+            double preferredText = lyricLine is null ? TitleWidth() : preferredLyricWidth;
             double fixedWidth = Frame.Padding.Left + Frame.Padding.Right + Frame.BorderThickness.Left + Frame.BorderThickness.Right;
             if (mediaVisible)
                 fixedWidth += Transport.DesiredSize.Width + ArtworkFrame.DesiredSize.Width +
                     MediaText.Margin.Left + MediaText.Margin.Right;
             if (batteryVisible) fixedWidth += Battery.DesiredSize.Width;
-            preferredText = Math.Min(preferredText, Math.Max(55, (area.Work.Right - area.Work.Left) / dpi.DpiScaleX - fixedWidth - 16));
-            int requested = (int)Math.Ceiling((fixedWidth + (mediaVisible ? preferredText : 0)) * dpi.DpiScaleX);
-            int minimum = (int)Math.Ceiling((fixedWidth + (mediaVisible ? 55 : 0)) * dpi.DpiScaleX);
+            preferredText = Math.Min(preferredText, Math.Max(55, (area.Work.Right - area.Work.Left) / visualScale - fixedWidth - 16));
+            int requested = (int)Math.Ceiling((fixedWidth + (mediaVisible ? preferredText : 0)) * visualScale);
+            int minimum = (int)Math.Ceiling((fixedWidth + (mediaVisible ? 55 : 0)) * visualScale);
             nint taskbar = Native.TaskbarOn(display?.Handle ?? 0);
             var slot = area.Work.Bottom < area.Bounds.Bottom
-                ? TaskbarSpace.Available(taskbar, area.Bounds, requested, minimum, (int)(8 * dpi.DpiScaleX), preferences.DockRight) : null;
+                ? TaskbarSpace.Available(taskbar, area.Bounds, requested, minimum, (int)(8 * visualScale), preferences.DockRight) : null;
             double textWidth = mediaVisible && slot is { } space
-                ? Math.Min(preferredText, Math.Max(55, space.Width / dpi.DpiScaleX - fixedWidth)) : preferredText;
+                ? Math.Min(preferredText, Math.Max(55, space.Width / visualScale - fixedWidth)) : preferredText;
             if (MediaText.Width != textWidth)
             {
                 MediaText.Width = textWidth;
                 UpdateLayout();
                 width = (int)Math.Ceiling(ActualWidth * dpi.DpiScaleX);
             }
-            Native.KeepDockVisible(window, area.Bounds, area.Work, width, height, dpi.DpiScaleX, display?.Handle ?? 0, slot, preferences.DockRight, preferences.DockBehind);
+            Native.KeepDockVisible(window, area.Bounds, area.Work, width, height, visualScale, display?.Handle ?? 0, slot, preferences.DockRight, preferences.DockBehind);
         }
         else if (floatingPosition is { } position)
         {
@@ -654,6 +660,8 @@ public partial class PlayerWindow : Window
         [
             new("Controles de mídia", mediaVisible, () => ChangeOption(() => mediaVisible = !mediaVisible), batteryVisible),
             new("Bateria dos dispositivos", batteryVisible, () => ChangeOption(() => batteryVisible = !batteryVisible), mediaVisible),
+            new("Uniformizar tamanho nos monitores", preferences.UniformMonitorSize,
+                () => ChangeOption(() => preferences.UniformMonitorSize = !preferences.UniformMonitorSize), !floating),
             new("Ocultar em tela cheia (fixo)", preferences.HideInFullScreen,
                 () => ChangeOption(() => preferences.HideInFullScreen = !preferences.HideInFullScreen), !floating),
             new("Exibir letra da faixa", preferences.ShowTrackLyrics, ToggleTrackLyrics)

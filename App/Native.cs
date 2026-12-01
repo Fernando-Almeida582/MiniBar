@@ -8,6 +8,21 @@ namespace MeuPlayer;
 
 internal static class Native
 {
+    [DllImport("user32.dll")] private static extern uint GetDpiForWindow(nint window);
+    private static long nextDpiRead;
+    private static double maximumDpiScale = 1;
+    internal static double MaximumMonitorScale()
+    {
+        if (Environment.TickCount64 < nextDpiRead) return maximumDpiScale;
+        nextDpiRead = Environment.TickCount64 + 1000;
+        double maximum = 1;
+        foreach (var display in Displays())
+        {
+            nint taskbar = TaskbarOn(display.Handle);
+            if (taskbar != 0) maximum = Math.Max(maximum, GetDpiForWindow(taskbar) / 96d);
+        }
+        return maximumDpiScale = maximum;
+    }
     [StructLayout(LayoutKind.Sequential)]
     internal struct Rect { public int Left, Top, Right, Bottom; }
 

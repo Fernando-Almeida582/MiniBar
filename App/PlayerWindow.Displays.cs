@@ -10,6 +10,26 @@ namespace MeuPlayer;
 
 public partial class PlayerWindow
 {
+    private double uniformScale = 1;
+    internal static double ResolveUniformScale(double dpi, double maximumDpi, double baseHeight,
+        double taskbarHeight, bool enabled, bool floating)
+    {
+        if (!enabled || floating || dpi <= 0 || baseHeight <= 0) return 1;
+        double scale = Math.Max(1, maximumDpi / dpi);
+        if (taskbarHeight > 0) scale = Math.Min(scale, Math.Max(1, (taskbarHeight - 4) / (baseHeight * dpi)));
+        return scale;
+    }
+    private void UpdateMonitorScale(double dpi, Native.Rect bounds, Native.Rect work)
+    {
+        double next = ResolveUniformScale(dpi, Native.MaximumMonitorScale(), Frame.ActualHeight,
+            bounds.Bottom - work.Bottom, preferences.UniformMonitorSize, floating);
+        if (Math.Abs(next - uniformScale) < 0.001) return;
+        uniformScale = next;
+        var transform = new System.Windows.Media.ScaleTransform(next, next);
+        transform.Freeze();
+        Frame.LayoutTransform = transform;
+        UpdateLayout();
+    }
     private readonly PlayerWindow? controller;
     private Native.Display? display;
     private readonly Dictionary<nint, PlayerWindow> additionalDisplays = new();
