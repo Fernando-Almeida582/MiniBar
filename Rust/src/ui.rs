@@ -1545,10 +1545,15 @@ impl App {
         let duration = self.state.media.duration.max(1);
         let value = value.clamp(0, duration);
         let thumb = area.left + (area.width() as f64 * value as f64 / duration as f64).round() as i32;
+        let progress = if self.cfg().timeline_follows_theme {
+            t.accent
+        } else {
+            TIMELINE_BLUE
+        };
         let track = theme::mix(t.surface, t.text, 0.24);
         c.smooth_pill(rail, track);
         if thumb > area.left {
-            c.smooth_pill(Rect { right: thumb, ..rail }, TIMELINE_BLUE);
+            c.smooth_pill(Rect { right: thumb, ..rail }, progress);
         }
         let radius = unit(if dragging { 8. } else { 6. }, scale);
         let marker = Rect {
@@ -1557,7 +1562,7 @@ impl App {
             top: center - radius,
             bottom: center + radius,
         };
-        c.smooth_pill(marker, if dragging { TIMELINE_BLUE } else { t.text });
+        c.smooth_pill(marker, if dragging { progress } else { t.text });
         if dragging {
             let inset = unit(2., scale);
             c.smooth_pill(
@@ -2021,6 +2026,13 @@ impl App {
                 config.uniform_monitor_size,
                 !config.floating,
             );
+            add(
+                show,
+                206,
+                "Usar a cor do tema na barra de progresso",
+                config.timeline_follows_theme,
+                true,
+            );
             for (i, t) in theme::THEMES.iter().enumerate() {
                 add(themes, 300 + i, t.name, config.theme == i, true);
             }
@@ -2106,6 +2118,7 @@ impl App {
                 202 => c.battery_visible = !c.battery_visible,
                 203 => c.hide_in_full_screen = !c.hide_in_full_screen,
                 205 => c.uniform_monitor_size = !c.uniform_monitor_size,
+                206 => c.timeline_follows_theme = !c.timeline_follows_theme,
                 204 => c.show_track_lyrics = !c.show_track_lyrics,
                 501 => c.compact = true,
                 502 => c.compact = false,
