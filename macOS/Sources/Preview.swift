@@ -35,7 +35,7 @@ import SwiftUI
         view.cacheDisplay(in:view.bounds,to:bitmap)
         if let snapshot=bitmap.representation(using:.png,properties:[:]){try snapshot.write(to:directory.appendingPathComponent(name+".png"))}
         if name.contains("paisagem") {
-            let limit=CGFloat(compact ? 10+48:14+48)*CGFloat(bitmap.pixelsWide)/size.width
+            let limit=(CGFloat(compact ? 10:14)+horizontalArtworkSize(compact:compact))*CGFloat(bitmap.pixelsWide)/size.width
             var count=0
             for y in 0..<bitmap.pixelsHigh{for x in 0..<bitmap.pixelsWide{
                 guard let color=bitmap.colorAt(x:x,y:y)?.usingColorSpace(.deviceRGB)else{continue}

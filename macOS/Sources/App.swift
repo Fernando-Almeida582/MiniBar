@@ -158,7 +158,7 @@ struct Widget:View {
                 if p.compact{ExpandControl(expanded:p.expanded,accent:rgb(theme.accent)){p.expanded.toggle()}}
             }
             if p.layout=="Vertical"{art.frame(width:p.compact ? 124:110,height:p.compact ? 124:110);labels;if !p.compact || p.expanded{controls}}
-            else{HStack(spacing:14){art.frame(width:48,height:48).fixedSize();labels.frame(minWidth:0,maxWidth:.infinity);if !p.compact || p.expanded{controls.fixedSize()}}}
+            else{HStack(spacing:14){art.fixedSize();labels.frame(minWidth:0,maxWidth:.infinity);if !p.compact || p.expanded{controls.fixedSize()}}}
             if !p.compact || p.expanded {
                 if p.track.duration>0{SeekBar().environmentObject(p)}
                 if p.showBattery{batterySummary}
@@ -199,8 +199,11 @@ struct Widget:View {
     var batterySummary:some View {
         DeviceBatteryGrid(devices:p.battery,status:p.batteryStatus)
     }
+    private var artworkSize: CGFloat {
+        p.layout == "Vertical" ? (p.compact ? 124 : 110) : horizontalArtworkSize(compact: p.compact)
+    }
     var art:some View{MediaLink(enabled:!p.track.source.isEmpty,accent:rgb(theme.accent),action:{p.command("open")}){
-        Group{if let image=p.artwork{Image(nsImage:image).resizable().scaledToFill()}else{Image(systemName:"music.note").resizable().scaledToFit().padding(12)}}.frame(width:p.layout=="Vertical" ? (p.compact ? 124:110):48,height:p.layout=="Vertical" ? (p.compact ? 124:110):48).clipped().clipShape(RoundedRectangle(cornerRadius:9))
+        Group{if let image=p.artwork{Image(nsImage:image).resizable().scaledToFill()}else{Image(systemName:"music.note").resizable().scaledToFit().padding(12)}}.frame(width:artworkSize,height:artworkSize).clipped().clipShape(RoundedRectangle(cornerRadius:9))
     }.help("Abrir \(p.track.source)")}
     var labels:some View{MediaLink(enabled:!p.track.source.isEmpty,accent:rgb(theme.accent),action:{p.command("open")}){
         VStack(alignment:p.layout=="Vertical" ? .center:.leading,spacing:4){Text(p.showLyrics && !p.lyric.isEmpty ? p.lyric:(p.track.title.isEmpty ? "MiniBar":p.track.title)).font(.system(size:p.compact ? 12:14,weight:.semibold)).lineLimit(p.layout=="Vertical" && p.compact ? 2:1).multilineTextAlignment(p.layout=="Vertical" ? .center:.leading).fixedSize(horizontal:false,vertical:p.layout=="Vertical")

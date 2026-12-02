@@ -3,6 +3,7 @@ struct DeviceBatteryGrid:View {
     let devices:[Battery]
     let status:String
     @State private var hoveredDevice: Battery.ID?
+    @State private var gridHeight: CGFloat = 0
     var body:some View {
         Group{
             if devices.isEmpty{Text(status).font(.caption2).opacity(0.65).lineLimit(1).frame(height:22)}
@@ -23,7 +24,13 @@ struct DeviceBatteryGrid:View {
                 }
             }
         }
-        .overlay(alignment: .top) {
+        .background {
+            GeometryReader { grid in
+                Color.clear.preference(key: BatteryGridHeight.self, value: grid.size.height)
+            }
+        }
+        .onPreferenceChange(BatteryGridHeight.self) { gridHeight = $0 }
+        .overlay(alignment: .bottom) {
             if let device = devices.first(where: { $0.id == hoveredDevice }) {
                 VStack(spacing: 3) {
                     Text(device.name).font(.caption.bold())
@@ -36,12 +43,17 @@ struct DeviceBatteryGrid:View {
                 .frame(maxWidth: 166)
                 .foregroundStyle(.white)
                 .background(Color.black.opacity(0.93), in: RoundedRectangle(cornerRadius: 7))
-                .alignmentGuide(.top) { $0[.bottom] + 4 }
+                .offset(y: -gridHeight - 4)
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
             }
         }
     }
+}
+
+private struct BatteryGridHeight: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = nextValue() }
 }
 
 struct DeviceBatteryLayout:Layout {

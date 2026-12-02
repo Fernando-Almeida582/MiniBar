@@ -1,7 +1,7 @@
 import Foundation
 func widgetSize(vertical:Bool,compact:Bool,expanded:Bool,titleWidth:CGFloat,availableWidth:CGFloat,batteryCount:Int=1,showBattery:Bool=true)->CGSize {
     let width:CGFloat=compact ? (vertical ? 168:(expanded ? 360:300)):(vertical ? 240:titleWidth)
-    let height:CGFloat=compact ? (vertical ? (expanded ? 340:232):(expanded ? 180:96)):(vertical ? 350:186)
+    let height:CGFloat=compact ? (vertical ? (expanded ? 340:232):(expanded ? 180:108)):(vertical ? 350:186)
     let constrainedWidth=min(width,max(140,availableWidth-28))
     let contentWidth=constrainedWidth-(compact ? 20:28)
     let rows=batteryGridRows(count:batteryCount,contentWidth:contentWidth)
@@ -23,3 +23,7 @@ func batteryGridRows(count:Int,contentWidth:CGFloat)->Int {
 }
 
 func batteryGridColumns(contentWidth:CGFloat)->Int{max(1,Int((contentWidth+8)/76))}
+
+func horizontalArtworkSize(compact: Bool) -> CGFloat {
+    compact ? 56 : 64
+}
