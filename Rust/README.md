@@ -1,4 +1,4 @@
-# MiniBar 2.0.9 — Rust
+# MiniBar 2.0.10 — Rust
 
 Player compacto nativo para Windows, de Fernando Almeida. Esta edição substitui a implementação .NET/WPF por Rust e APIs do Windows. Não carrega CLR, WPF, Electron ou WebView. O áudio continua sendo reproduzido pelo aplicativo de origem.
 
