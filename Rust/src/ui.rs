@@ -1543,22 +1543,30 @@ impl App {
         let value = value.clamp(0, duration);
         let thumb = area.left + (area.width() as f64 * value as f64 / duration as f64).round() as i32;
         let track = theme::mix(t.surface, t.text, 0.24);
-        c.round(rail, track, track, rail_height);
+        c.smooth_pill(rail, track);
         if thumb > area.left {
-            c.round(Rect { right: thumb, ..rail }, t.accent, t.accent, rail_height);
+            c.smooth_pill(Rect { right: thumb, ..rail }, t.accent);
         }
         let radius = unit(if dragging { 8. } else { 6. }, scale);
-        c.round(
-            Rect {
-                left: thumb - radius,
-                right: thumb + radius,
-                top: center - radius,
-                bottom: center + radius,
-            },
-            t.text,
-            if dragging { t.accent } else { t.border },
-            radius * 2,
-        );
+        let marker = Rect {
+            left: thumb - radius,
+            right: thumb + radius,
+            top: center - radius,
+            bottom: center + radius,
+        };
+        c.smooth_pill(marker, if dragging { t.accent } else { t.text });
+        if dragging {
+            let inset = unit(2., scale);
+            c.smooth_pill(
+                Rect {
+                    left: marker.left + inset,
+                    right: marker.right - inset,
+                    top: marker.top + inset,
+                    bottom: marker.bottom - inset,
+                },
+                t.text,
+            );
+        }
         let top = area.top + unit(if inline { 22. } else { 8. }, scale);
         let label = Rect { top, bottom: top + unit(20., scale), ..area };
         c.text(label, &crate::model::time(value), 11., t.text, true, false, false);
