@@ -154,12 +154,12 @@ struct Widget:View {
     var body:some View {
         VStack(spacing:p.compact ? 6:8){
             ZStack(alignment:.trailing){
-                DragGrip{p.detachForDrag()}.frame(height:12).padding(.horizontal,p.compact ? 32:0).help("Arraste aqui para mover o MiniBar")
-                if p.compact{ExpandControl(expanded:p.expanded,accent:rgb(theme.accent)){p.expanded.toggle()}}
+                DragGrip{p.detachForDrag()}.frame(height:12).padding(.horizontal,32).help("Arraste aqui para mover o MiniBar")
+                ExpandControl(expanded:p.expanded,accent:rgb(theme.accent)){p.expanded.toggle()}
             }
-            if p.layout=="Vertical"{art.frame(width:p.compact ? 124:110,height:p.compact ? 124:110);labels;if !p.compact || p.expanded{controls}}
-            else{HStack(spacing:14){art.fixedSize();labels.frame(minWidth:0,maxWidth:.infinity);if !p.compact || p.expanded{controls.fixedSize()}}}
-            if !p.compact || p.expanded {
+            if p.layout=="Vertical"{art.frame(width:p.compact ? 124:110,height:p.compact ? 124:110);labels;if p.expanded{controls}}
+            else{HStack(spacing:14){art.fixedSize();labels.frame(minWidth:0,maxWidth:.infinity);if p.expanded{controls.fixedSize()}}}
+            if p.expanded {
                 if p.track.duration>0{SeekBar().environmentObject(p)}
                 if p.showBattery{batterySummary}
             }

@@ -77,4 +77,14 @@ import SwiftUI
     player.expandedWidth=470;controller.resize(470)
     let narrowSize=widgetSize(vertical:false,compact:false,expanded:true,titleWidth:470,availableWidth:original.screen?.visibleFrame.width ?? 1920,batteryCount:6)
     guard original.frame.size==narrowSize else{throw MediaError(message:"As linhas foram cortadas ao reduzir a largura.")}
+    player.expanded=false
+    guard controller.panels.first === original,
+          original.frame.height == 124,
+          original.frame.width == narrowSize.width else {
+        throw MediaError(message: "Recolher no modo Grande deve preservar a janela e a largura.")
+    }
+    player.expanded=true
+    guard original.frame.size == narrowSize else {
+        throw MediaError(message: "Expandir deve restaurar o modo Grande.")
+    }
 }

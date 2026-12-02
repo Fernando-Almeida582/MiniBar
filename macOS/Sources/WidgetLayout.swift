@@ -1,11 +1,11 @@
 import Foundation
 func widgetSize(vertical:Bool,compact:Bool,expanded:Bool,titleWidth:CGFloat,availableWidth:CGFloat,batteryCount:Int=1,showBattery:Bool=true)->CGSize {
     let width:CGFloat=compact ? (vertical ? 168:(expanded ? 360:300)):(vertical ? 240:titleWidth)
-    let height:CGFloat=compact ? (vertical ? (expanded ? 340:232):(expanded ? 180:108)):(vertical ? 350:186)
+    let height:CGFloat=compact ? (vertical ? (expanded ? 340:232):(expanded ? 180:108)):(vertical ? (expanded ? 350:232):(expanded ? 186:124))
     let constrainedWidth=min(width,max(140,availableWidth-28))
     let contentWidth=constrainedWidth-(compact ? 20:28)
     let rows=batteryGridRows(count:batteryCount,contentWidth:contentWidth)
-    let extra=showBattery && (!compact || expanded) ? CGFloat(max(0,rows-1))*28:0
+    let extra=showBattery && expanded ? CGFloat(max(0,rows-1))*28:0
     return CGSize(width:constrainedWidth,height:height+extra)
 }
 
