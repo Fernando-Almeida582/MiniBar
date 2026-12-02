@@ -76,8 +76,16 @@ import ServiceManagement
             Task{@MainActor in guard let self else{return};self.polling=false
                 let changed=self.track.key != chosen.key
                 if self.track != chosen { self.track=chosen }
+                if changed || self.pendingPlaying == chosen.playing {
+                    self.playbackTask?.cancel()
+                    self.pendingPlaying = nil
+                }
                 if changed{self.artwork=image;self.loadLyrics()}
                 self.adaptWidth(reset:changed)
+                if self.refreshAfterPoll {
+                    self.refreshAfterPoll = false
+                    self.tick()
+                }
                 if !errors.isEmpty && chosen.title.isEmpty {
                     let message = errors.joined(separator:"\n")
                     if self.error != message { self.error = message }
@@ -122,13 +130,50 @@ import ServiceManagement
         let width=max(reset ? 470:expandedWidth,min(1100,measured+235))
         if width != expandedWidth{expandedWidth=width;onWidth?(width)}
     }
-    func command(_ action:String,_ position:Double=0){
-        let track=self.track
-        queue.async{[weak self] in do{
-            if track.source=="Browser"{try commandBrowser(action,track,position)}
-            else if !track.source.isEmpty{try commandNative(track.source,action,position)}
-        }catch{Task{@MainActor in self?.error=error.localizedDescription}}}
+    @Published private(set) var feedbackAction: String?
+    @Published private var pendingPlaying: Bool?
+    private var feedbackTask: Task<Void, Never>?
+    private var playbackTask: Task<Void, Never>?
+    private var refreshAfterPoll = false
+    var displayPlaying: Bool { pendingPlaying ?? track.playing }
+
+    func command(_ action: String, _ position: Double = 0) {
+        let track = self.track
+        guard !track.source.isEmpty else { return }
+        if ["previous", "toggle", "next"].contains(action) {
+            feedbackTask?.cancel()
+            feedbackAction = action
+            feedbackTask = Task { [weak self] in
+                try? await Task.sleep(for: .milliseconds(240))
+                if !Task.isCancelled { self?.feedbackAction = nil }
+            }
+        }
+        if action == "toggle" {
+            let expected = !displayPlaying
+            playbackTask?.cancel()
+            pendingPlaying = expected
+            playbackTask = Task { [weak self] in
+                try? await Task.sleep(for: .seconds(2))
+                if !Task.isCancelled { self?.pendingPlaying = nil }
+            }
+        }
+        queue.async { [weak self] in
+            do {
+                if track.source == "Browser" { try commandBrowser(action, track, position) }
+                else { try commandNative(track.source, action, position) }
+                if track.source != "Browser", action != "open" {
+                    Task { @MainActor in
+                        guard let self else { return }
+                        if self.polling { self.refreshAfterPoll = true }
+                        else { self.tick() }
+                    }
+                }
+            } catch {
+                Task { @MainActor in self?.error = error.localizedDescription }
+            }
+        }
     }
+
     func loadLyrics(){
         lyricsTask?.cancel();lines=[];let t=track;guard showLyrics,!t.title.isEmpty else{return}
         let local=support.appendingPathComponent("Letras/\(t.localKey).lrc")

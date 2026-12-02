@@ -153,8 +153,8 @@ struct Widget:View {
     var theme:Theme{p.selectedTheme}
     var body:some View {
         VStack(spacing:p.compact ? 6:8){
-            HStack(spacing:4){
-                DragGrip{p.detachForDrag()}.frame(height:12).help("Arraste aqui para mover o MiniBar")
+            ZStack(alignment:.trailing){
+                DragGrip{p.detachForDrag()}.frame(height:12).padding(.horizontal,p.compact ? 32:0).help("Arraste aqui para mover o MiniBar")
                 if p.compact{ExpandControl(expanded:p.expanded,accent:rgb(theme.accent)){p.expanded.toggle()}}
             }
             if p.layout=="Vertical"{art.frame(width:p.compact ? 124:110,height:p.compact ? 124:110);labels;if !p.compact || p.expanded{controls}}
@@ -201,7 +201,28 @@ struct Widget:View {
             Text(p.track.artist.isEmpty ? "Reproduza no Music, Spotify ou navegador":p.track.artist).font(.caption).opacity(0.75).lineLimit(1).frame(maxWidth:.infinity,alignment:p.layout=="Vertical" ? .center:.leading)
         }.frame(maxWidth:.infinity,alignment:p.layout=="Vertical" ? .center:.leading).padding(.horizontal,5).padding(.vertical,4)
     }.help("Clique para abrir a origem\n\(p.track.title)\n\(p.track.artist)\n\(p.track.source)")}
-    var controls:some View{HStack(spacing:12){Button{p.command("previous")}label:{Image(systemName:"backward.end.fill")};Button{p.command("toggle")}label:{Image(systemName:p.track.playing ? "pause.fill":"play.fill").font(.title3)};Button{p.command("next")}label:{Image(systemName:"forward.end.fill")}}.buttonStyle(.plain).disabled(p.track.source.isEmpty)}
+    var controls: some View {
+        HStack(spacing: 3) {
+            playbackButton("previous", symbol: "backward.end.fill", label: "Anterior")
+            playbackButton("toggle", symbol: p.displayPlaying ? "pause.fill" : "play.fill",
+                           label: p.displayPlaying ? "Pausar" : "Reproduzir")
+            playbackButton("next", symbol: "forward.end.fill", label: "Próxima")
+        }
+        .disabled(p.track.source.isEmpty)
+    }
+
+    private func playbackButton(_ action: String, symbol: String, label: String) -> some View {
+        Button { p.command(action) } label: {
+            Image(systemName: symbol)
+                .font(.system(size: action == "toggle" ? 15 : 12, weight: .semibold))
+                .frame(width: 23, height: 26)
+                .background(rgb(theme.accent).opacity(p.feedbackAction == action ? 0.35 : 0),
+                            in: RoundedRectangle(cornerRadius: 5))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
+    }
     func time(_ seconds:Double)->String{String(format:"%d:%02d",max(0,Int(seconds))/60,max(0,Int(seconds))%60)}
 }
 struct Preferences:View {

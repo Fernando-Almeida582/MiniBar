@@ -17,29 +17,28 @@ struct DeviceBatteryGrid:View {
                                 if inside { hoveredDevice = device.id }
                                 else if hoveredDevice == device.id { hoveredDevice = nil }
                             }
-                            .overlay(alignment: .bottom) {
-                                if hoveredDevice == device.id {
-                                    VStack(spacing: 3) {
-                                        Text(device.name).font(.caption.bold())
-                                        Text(device.percent.map { "\($0)% de bateria" } ?? "Bateria indisponível")
-                                            .font(.caption2)
-                                    }
-                                    .multilineTextAlignment(.center)
-                                    .frame(maxWidth: 150)
-                                    .fixedSize(horizontal: true, vertical: false)
-                                    .padding(8)
-                                    .foregroundStyle(.white)
-                                    .background(Color.black.opacity(0.93), in: RoundedRectangle(cornerRadius: 7))
-                                    .alignmentGuide(.bottom) { $0[.bottom] + 26 }
-                                    .allowsHitTesting(false)
-                                    .accessibilityHidden(true)
-                                }
-                            }
-                            .zIndex(hoveredDevice == device.id ? 1 : 0)
                             .accessibilityElement(children:.ignore).accessibilityLabel(device.name)
                             .accessibilityValue(device.percent.map{"\($0) por cento"} ?? "Bateria indisponível")
                     }
                 }
+            }
+        }
+        .overlay(alignment: .top) {
+            if let device = devices.first(where: { $0.id == hoveredDevice }) {
+                VStack(spacing: 3) {
+                    Text(device.name).font(.caption.bold())
+                    Text(device.percent.map { "\($0)% de bateria" } ?? "Bateria indisponível")
+                        .font(.caption2)
+                }
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(8)
+                .frame(maxWidth: 166)
+                .foregroundStyle(.white)
+                .background(Color.black.opacity(0.93), in: RoundedRectangle(cornerRadius: 7))
+                .alignmentGuide(.top) { $0[.bottom] + 4 }
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
             }
         }
     }
