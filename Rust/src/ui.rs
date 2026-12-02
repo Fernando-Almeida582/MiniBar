@@ -848,11 +848,13 @@ impl App {
                     theme::mix(t.surface, t.text, 0.12) | 0xff000000
                 };
                 c.round(b.size_toggle, surface, t.border, unit(8., v.scale));
-                c.text(
-                    b.size_toggle,
-                    if self.expanded { "\u{e70e}" } else { "\u{e70d}" },
-                    11., t.text, false, true, true,
-                );
+                let chevron = match (config.floating, config.dock_right, self.expanded) {
+                    (true, _, true) => "\u{e70e}",
+                    (true, _, false) => "\u{e70d}",
+                    (false, false, true) | (false, true, false) => "\u{e76b}",
+                    (false, _, _) => "\u{e76c}",
+                };
+                c.text(b.size_toggle, chevron, 11., t.text, false, true, true);
                 let portrait = config.floating && config.vertical;
                 if config.media_visible {
                     if v.hover == 4 && !m.source.is_empty() {
