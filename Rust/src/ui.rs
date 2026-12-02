@@ -731,16 +731,14 @@ impl App {
                     b.battery = r(x, header + (widget_height - battery_height) / 2., battery_width, battery_height, scale);
                     x += battery_width + 4.;
                 }
-                let width = if config.floating {
-                    (x + 6.).max(124.)
-                } else {
-                    b.size_toggle = r(x, (widget_height - 22.) / 2., 24., 22., scale);
-                    x + 30.
-                };
+                b.size_toggle = r(x, header + (widget_height - 22.) / 2., 24., 22., scale);
+                let width = (x + 30.).max(if config.floating { 124. } else { 0. });
                 (unit(width, scale), unit(header + widget_height, scale), b)
             };
+            if portrait {
+                boxes.size_toggle = r(98., 4., 24., 22., scale);
+            }
             if config.floating {
-                boxes.size_toggle = r(width as f64 / scale - 30., 4., 24., 22., scale);
                 boxes.drag_grip = r((width as f64 / scale - 52.) / 2., 4., 52., 22., scale);
             }
             let resized = width != view.width || height != view.height;
@@ -902,14 +900,15 @@ impl App {
                     theme::mix(t.surface, t.text, 0.12) | 0xff000000
                 };
                 c.round(b.size_toggle, surface, t.border, unit(8., v.scale));
-                let chevron = match (config.floating, config.dock_right, self.expanded) {
+                let portrait = config.floating && config.vertical;
+                let anchored_right = !config.floating && config.dock_right;
+                let chevron = match (portrait, anchored_right, self.expanded) {
                     (true, _, true) => "\u{e70e}",
                     (true, _, false) => "\u{e70d}",
                     (false, false, true) | (false, true, false) => "\u{e76b}",
                     (false, _, _) => "\u{e76c}",
                 };
                 c.text(b.size_toggle, chevron, 11., t.text, false, true, true);
-                let portrait = config.floating && config.vertical;
                 if config.media_visible {
                     if v.hover == 4 && !m.source.is_empty() {
                         let pressed = self
