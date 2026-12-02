@@ -168,7 +168,13 @@ struct Widget:View {
         .overlay{RoundedRectangle(cornerRadius:16).strokeBorder(rgb(theme.accent).opacity(0.25))}
         .contextMenu {
             Button("Abrir origem") { p.command("open") }
-            Button(p.compact ? "Tamanho padrão" : "Tamanho compacto") { p.compact.toggle() }
+            Menu("Tamanho") {
+                Picker("Tamanho", selection: $p.compact) {
+                    Text("Compacto").tag(true)
+                    Text("Grande").tag(false)
+                }
+                .pickerStyle(.inline)
+            }
             Menu("Layout") {
                 Picker("Layout", selection: $p.layout) {
                     Text("Horizontal").tag("Horizontal")
