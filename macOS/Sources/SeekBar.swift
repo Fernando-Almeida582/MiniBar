@@ -85,3 +85,30 @@ struct MediaLink<Content:View>:View {
     }
     func updateCursor(_ inside:Bool){if inside && !cursorPushed{NSCursor.pointingHand.push();cursorPushed=true}else if !inside && cursorPushed{NSCursor.pop();cursorPushed=false}}
 }
+
+struct ExpandControl:View {
+    let expanded:Bool
+    let accent:Color
+    let action:()->Void
+    @State private var hovered=false
+    @State private var cursorPushed=false
+    var body:some View {
+        Button(action:action){
+            Image(systemName:expanded ? "chevron.up":"chevron.down")
+                .font(.system(size:11,weight:.bold))
+                .frame(width:28,height:22).contentShape(RoundedRectangle(cornerRadius:7))
+        }.buttonStyle(.plain)
+            .background(accent.opacity(hovered ? 0.24:0.07),in:RoundedRectangle(cornerRadius:7))
+            .overlay{RoundedRectangle(cornerRadius:7).strokeBorder(accent.opacity(hovered ? 0.65:0.12))}
+            .animation(.easeOut(duration:0.12),value:hovered)
+            .onHover{inside in hovered=inside;updateCursor(inside)}
+            .onDisappear{updateCursor(false)}
+            .accessibilityLabel(expanded ? "Recolher controles":"Expandir controles")
+            .accessibilityValue(expanded ? "Expandido":"Recolhido")
+            .help(expanded ? "Recolher controles":"Expandir controles")
+    }
+    func updateCursor(_ inside:Bool){
+        if inside && !cursorPushed{NSCursor.pointingHand.push();cursorPushed=true}
+        else if !inside && cursorPushed{NSCursor.pop();cursorPushed=false}
+    }
+}

@@ -28,3 +28,22 @@ import SwiftUI
         try data.write(to:directory.appendingPathComponent(name+".png"))
     }
 }
+
+@MainActor func verifyWidgetWindowReuse()throws {
+    let domain="MiniBar.WindowTest.\(UUID().uuidString)"
+    let defaults=UserDefaults(suiteName:domain)!
+    defer{defaults.removePersistentDomain(forName:domain)}
+    let player=Player(defaults:defaults)
+    let controller=AppDelegate(player:player);controller.offscreenValidation=true
+    player.onLayout={[weak controller] in controller?.rebuild()}
+    controller.rebuild();defer{controller.panels.forEach{$0.close()}}
+    guard let original=controller.panels.first else{throw MediaError(message:"Nenhum monitor disponível para testar o widget.")}
+    let anchor=CGPoint(x:original.frame.maxX,y:original.frame.maxY)
+    for _ in 0..<20 {
+        player.expanded.toggle()
+        guard controller.panels.first===original else{throw MediaError(message:"A janela foi recriada ao alternar os controles.")}
+        guard original.frame.maxX==anchor.x,original.frame.maxY==anchor.y else{throw MediaError(message:"A âncora do botão mudou.")}
+        let expected=widgetSize(vertical:false,compact:true,expanded:player.expanded,titleWidth:470,availableWidth:original.screen?.visibleFrame.width ?? 1920)
+        guard original.frame.size==expected else{throw MediaError(message:"Dimensões inconsistentes ao alternar os controles.")}
+    }
+}

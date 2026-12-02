@@ -33,4 +33,22 @@ func selfTest()throws {
     let expanded=widgetSize(vertical:true,compact:true,expanded:true,titleWidth:1000,availableWidth:1920)
     try check(compactH.width==300 && compactV.width==168 && expanded.height>compactV.height,"Tamanhos compactos independem do comprimento do título")
     try check(widgetSize(vertical:false,compact:false,expanded:false,titleWidth:1100,availableWidth:800).width==772,"Widget respeita monitor menor")
+    let oldFrame=CGRect(x:600,y:400,width:360,height:180)
+    let smallFrame=widgetFrameKeepingTopRight(oldFrame,size:CGSize(width:300,height:96),visible:CGRect(x:0,y:0,width:1920,height:1080))
+    let restoredFrame=widgetFrameKeepingTopRight(smallFrame,size:oldFrame.size,visible:CGRect(x:0,y:0,width:1920,height:1080))
+    try check(smallFrame.maxX==oldFrame.maxX && smallFrame.maxY==oldFrame.maxY && restoredFrame==oldFrame,"Expandir e recolher mantém o botão e a âncora no mesmo lugar")
+    let clampedFrame=widgetFrameKeepingTopRight(CGRect(x:-900,y:1800,width:360,height:180),size:CGSize(width:300,height:96),visible:CGRect(x:0,y:0,width:1920,height:1080))
+    try check(CGRect(x:0,y:0,width:1920,height:1080).contains(clampedFrame),"Posições de monitor antigo são recuperadas dentro da área útil")
+    try MainActor.assumeIsolated {
+        let domain="MiniBar.StartupTest.\(UUID().uuidString)";let settings=UserDefaults(suiteName:domain)!
+        defer{settings.removePersistentDomain(forName:domain)}
+        settings.set(false,forKey:"compact");settings.set("Vertical",forKey:"layout")
+        settings.set("Ambos",forKey:"presentation")
+        let player=Player(defaults:settings)
+        try check(player.compact && player.expanded && player.layout=="Horizontal","Sempre inicia no horizontal compacto expandido")
+        try check(player.presentation=="Ambos","Preserva a preferência de barra de menus")
+        var layouts=0;player.onLayout={layouts+=1}
+        for _ in 0..<20{player.expanded.toggle()}
+        try check(layouts==20 && player.expanded,"Vinte alternâncias consecutivas são processadas")
+    }
 }

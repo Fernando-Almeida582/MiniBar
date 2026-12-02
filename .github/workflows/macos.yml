@@ -16,6 +16,8 @@ jobs:
         run: bash macOS/build.sh
       - name: Self-test
         run: '"macOS/dist/MiniBar.app/Contents/MacOS/MiniBar" --self-test'
+      - name: Widget window regression
+        run: '"macOS/dist/MiniBar.app/Contents/MacOS/MiniBar" --test-widget-window'
       - name: Browser extension tests
         run: node --test macOS/Tests/browser.test.cjs
       - uses: actions/upload-artifact@v4

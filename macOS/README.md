@@ -1,4 +1,4 @@
-# MiniBar para macOS — prévia 0.1.1
+# MiniBar para macOS — prévia 0.1.2
 
 Widget nativo SwiftUI/AppKit, com um pacote universal `arm64` (chips M) + `x86_64` (Intel), para **macOS 14 Sonoma ou superior**. A implementação busca os recursos da edição Windows; as integrações e o comportamento ainda precisam de validação real. **Esta prévia não deve ser tratada como uma versão estável com paridade total.**
 
@@ -76,3 +76,11 @@ Referência: [permissão de automação da Apple](https://developer.apple.com/do
 **Atualizar:** encerre a versão antiga pelo menu MiniBar → Sair, extraia o novo ZIP, mova MiniBar.app para Aplicativos e abra por essa pasta. Não abra diretamente no ZIP ou em um caminho temporário. Depois selecione Brave em Navegadores e conecte a extensão novamente; recarregue a extensão e a aba de mídia.
 
 Diagnóstico local (apenas nomes e porcentagens, sem endereços Bluetooth): `MiniBar.app/Contents/MacOS/MiniBar --battery-diagnostic`.
+
+
+## Mudanças da prévia 0.1.2
+
+- Toda abertura inicia o widget horizontal, compacto e expandido, com controles, progresso e bateria. A posição e a escolha de exibir no widget/barra de menus continuam preservadas.
+- Expandir/recolher redimensiona a mesma janela e mantém o canto superior direito ancorado; o botão deixa de trocar de lugar durante a interação.
+- Botão com área de clique de 28 × 22 pontos, cursor de mão, hover e descrição acessível.
+- Posição salva por âncora superior direita e recuperada dentro da área útil, inclusive depois de mudanças de monitor.

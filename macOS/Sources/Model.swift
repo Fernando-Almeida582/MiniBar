@@ -12,7 +12,7 @@ import ServiceManagement
     @Published var compact:Bool {didSet{defaults.set(compact,forKey:"compact");onLayout?()}}
     @Published var presentation:String {didSet{defaults.set(presentation,forKey:"presentation");onLayout?()}}
     @Published var menuBarTitle:Bool {didSet{defaults.set(menuBarTitle,forKey:"menuBarTitle")}}
-    @Published var expanded=false {didSet{onLayout?()}}
+    @Published var expanded=true {didSet{onLayout?()}}
     @Published var source:String {didSet{defaults.set(source,forKey:"source");tick()}}
     @Published var theme:String {didSet{defaults.set(theme,forKey:"theme")}}
     @Published var layout:String {didSet{defaults.set(layout,forKey:"layout");onLayout?()}}
@@ -34,8 +34,8 @@ import ServiceManagement
     var lyricsTask:Task<Void,Never>?
     init(defaults:UserDefaults = .standard){
         self.defaults=defaults
-        compact=defaults.object(forKey:"compact") as? Bool ?? true;presentation=defaults.string(forKey:"presentation") ?? "Widget";menuBarTitle=defaults.object(forKey:"menuBarTitle") as? Bool ?? true
-        source=defaults.string(forKey:"source") ?? "Automática";theme=defaults.string(forKey:"theme") ?? "Escuro";layout=defaults.string(forKey:"layout") ?? "Horizontal";placement=defaults.string(forKey:"placement") ?? "Flutuante"
+        compact=true;presentation=defaults.string(forKey:"presentation") ?? "Widget";menuBarTitle=defaults.object(forKey:"menuBarTitle") as? Bool ?? true
+        source=defaults.string(forKey:"source") ?? "Automática";theme=defaults.string(forKey:"theme") ?? "Escuro";layout="Horizontal";placement=defaults.string(forKey:"placement") ?? "Flutuante"
         multiple=defaults.bool(forKey:"multiple");behind=defaults.bool(forKey:"behind");hideFullscreen=defaults.object(forKey:"hideFullscreen") as? Bool ?? true;showBattery=defaults.object(forKey:"showBattery") as? Bool ?? true
         showLyrics=defaults.bool(forKey:"showLyrics");onlineLyrics=defaults.bool(forKey:"onlineLyrics")
         loginEnabled=SMAppService.mainApp.status == .enabled

@@ -7,12 +7,19 @@ import ServiceManagement
         if CommandLine.arguments.contains("--browser-host"){do{try browserHost()}catch{fputs("\(error)\n",stderr)};return}
         if CommandLine.arguments.contains("--battery-diagnostic"){do{for device in try batteries(){print(device.label)}}catch{fputs("\(error)\n",stderr);exit(1)};return}
         if let index=CommandLine.arguments.firstIndex(of:"--render-previews"),CommandLine.arguments.count>index+1{do{_ = NSApplication.shared;try renderWidgetPreviews(to:URL(fileURLWithPath:CommandLine.arguments[index+1]));return}catch{fputs("\(error)\n",stderr);exit(1)}}
+        if CommandLine.arguments.contains("--test-widget-window"){do{_ = NSApplication.shared;try verifyWidgetWindowReuse();print("Janela preservada em 20 alternâncias: OK");return}catch{fputs("\(error)\n",stderr);exit(1)}}
         if CommandLine.arguments.contains("--self-test"){do{try selfTest();print("MiniBar: letras, temas e protocolo OK")}catch{fputs("\(error)\n",stderr);exit(1)};return}
         let app=NSApplication.shared;let delegate=AppDelegate();app.delegate=delegate;app.setActivationPolicy(.accessory);app.run();withExtendedLifetime(delegate){}
     }
 }
 @MainActor final class AppDelegate:NSObject,NSApplicationDelegate {
-    let player=Player();var panels=[NSPanel]();var status:NSStatusItem!;var settings:NSWindow?
+    let player:Player
+    override init(){player=Player();super.init()}
+    init(player:Player){self.player=player;super.init()}
+    var offscreenValidation=false
+    var panels=[NSPanel]();var status:NSStatusItem!;var settings:NSWindow?
+    var applyingLayout=false
+    var lastPlacement:String?
     func applicationDidFinishLaunching(_ notification:Notification){
         status=NSStatusBar.system.statusItem(withLength:NSStatusItem.squareLength);status.button?.image=NSImage(systemSymbolName:"waveform",accessibilityDescription:"MiniBar")
         let menu=NSMenu();menu.delegate=self;status.menu=menu
@@ -21,19 +28,49 @@ import ServiceManagement
         rebuild();player.start()
     }
     @objc func rebuild(){
-        panels.forEach{$0.orderOut(nil)};panels=[]
-        updateStatusItem();guard player.presentation != "Barra de menus" else{return}
+        applyingLayout=true;defer{applyingLayout=false;lastPlacement=player.placement}
+        updateStatusItem()
+        guard player.presentation != "Barra de menus" else{panels.forEach{$0.close()};panels=[];return}
         let screens=player.multiple ? NSScreen.screens:Array(NSScreen.screens.prefix(1))
+        let previous=panels
+        var next=[NSPanel]()
         for (index,screen) in screens.enumerated(){
-            let vertical=player.layout=="Vertical";let size=widgetSize(vertical:vertical,compact:player.compact,expanded:player.expanded,titleWidth:player.expandedWidth,availableWidth:screen.visibleFrame.width)
-            let p=NSPanel(contentRect:NSRect(origin:.zero,size:size),styleMask:[.borderless,.nonactivatingPanel],backing:.buffered,defer:false)
-            p.isOpaque=false;p.backgroundColor = .clear;p.hasShadow=true;p.level=player.behind ? .normal:.floating;p.isMovableByWindowBackground=true;p.collectionBehavior=[.canJoinAllSpaces,.fullScreenAuxiliary];p.isReleasedWhenClosed=false
-            p.contentView=NSHostingView(rootView:Widget().environmentObject(player));p.setContentSize(size)
-            let frame=screen.visibleFrame
-            var origin=NSPoint(x:player.placement=="Fixo à direita" ? frame.maxX-size.width-14:frame.minX+14,y:frame.minY+14)
-            if player.placement=="Flutuante",let saved=player.defaults.string(forKey:"origin-\(index)"){let candidate=NSPointFromString(saved);if screen.frame.intersects(NSRect(origin:candidate,size:size)){origin=candidate}}
-            p.setFrameOrigin(origin);p.delegate=self;p.identifier=NSUserInterfaceItemIdentifier("\(index)");if player.behind{p.orderBack(nil)}else{p.orderFrontRegardless()};panels.append(p)
-        };visibility()
+            let size=widgetSize(vertical:player.layout=="Vertical",compact:player.compact,expanded:player.expanded,titleWidth:player.expandedWidth,availableWidth:screen.visibleFrame.width)
+            let panel:NSPanel
+            let reused=index<previous.count
+            if reused{panel=previous[index]}
+            else{
+                panel=NSPanel(contentRect:NSRect(origin:.zero,size:size),styleMask:[.borderless,.nonactivatingPanel],backing:.buffered,defer:false)
+                panel.isOpaque=false;panel.backgroundColor = .clear;panel.hasShadow=true;panel.isMovableByWindowBackground=true
+                panel.collectionBehavior=[.canJoinAllSpaces,.fullScreenAuxiliary];panel.isReleasedWhenClosed=false
+                let host=NSHostingView(rootView:Widget().environmentObject(player));host.sizingOptions=[];panel.contentView=host
+                panel.identifier=NSUserInterfaceItemIdentifier("\(index)");panel.delegate=self
+            }
+            panel.level=player.behind ? .normal:.floating
+            let visible=screen.visibleFrame
+            var frame=widgetFrameKeepingTopRight(panel.frame,size:size,visible:visible)
+            if !reused || lastPlacement != player.placement {
+                if player.placement=="Flutuante" {
+                    if let saved=player.defaults.string(forKey:"anchor-\(index)"){
+                        let anchor=NSPointFromString(saved)
+                        frame=widgetFrameKeepingTopRight(NSRect(x:anchor.x-size.width,y:anchor.y-size.height,width:size.width,height:size.height),size:size,visible:visible)
+                    }else if let saved=player.defaults.string(forKey:"origin-\(index)"){
+                        frame=widgetFrameKeepingTopRight(NSRect(origin:NSPointFromString(saved),size:size),size:size,visible:visible)
+                    }else{frame=NSRect(x:visible.minX+14,y:visible.minY+14,width:size.width,height:size.height)}
+                }else{frame=NSRect(x:player.placement=="Fixo à direita" ? visible.maxX-size.width-14:visible.minX+14,y:visible.minY+14,width:size.width,height:size.height)}
+            }
+            panel.setFrame(frame,display:true)
+            savePosition(panel)
+            if !reused && !offscreenValidation{if player.behind{panel.orderBack(nil)}else{panel.orderFrontRegardless()}}
+            next.append(panel)
+        }
+        for extra in previous.dropFirst(next.count){extra.close()}
+        panels=next;visibility()
+    }
+    func savePosition(_ window:NSWindow){
+        guard player.placement=="Flutuante",let id=window.identifier?.rawValue else{return}
+        player.defaults.set(NSStringFromPoint(window.frame.origin),forKey:"origin-\(id)")
+        player.defaults.set(NSStringFromPoint(NSPoint(x:window.frame.maxX,y:window.frame.maxY)),forKey:"anchor-\(id)")
     }
     func resize(_ width:CGFloat){
         guard player.layout=="Horizontal",!player.compact else{return}
@@ -68,7 +105,7 @@ import ServiceManagement
     }
     @objc func quit(){NSApp.terminate(nil)}
     func visibility(){
-        updateStatusItem()
+        updateStatusItem();guard !offscreenValidation else{return}
         guard player.placement != "Flutuante",player.hideFullscreen else{for panel in panels where !panel.isVisible{panel.orderFrontRegardless()};return}
         let windows=CGWindowListCopyWindowInfo([.optionOnScreenOnly,.excludeDesktopElements],kCGNullWindowID) as? [[String:Any]] ?? []
         let primaryHeight=NSScreen.screens.first?.frame.maxY ?? 0
@@ -97,7 +134,7 @@ extension AppDelegate:NSMenuDelegate {
     }
 }
 extension AppDelegate:NSWindowDelegate {
-    func windowDidMove(_ notification:Notification){guard player.placement=="Flutuante",let window=notification.object as? NSWindow,let id=window.identifier?.rawValue else{return};player.defaults.set(NSStringFromPoint(window.frame.origin),forKey:"origin-\(id)")}
+    func windowDidMove(_ notification:Notification){guard !applyingLayout,let window=notification.object as? NSWindow else{return};savePosition(window)}
 }
 struct Widget:View {
     @EnvironmentObject var p:Player
@@ -106,7 +143,7 @@ struct Widget:View {
         VStack(spacing:p.compact ? 6:8){
             HStack(spacing:4){
                 DragGrip{p.detachForDrag()}.frame(height:12).help("Arraste aqui para mover o MiniBar")
-                if p.compact{Button{p.expanded.toggle()}label:{Image(systemName:p.expanded ? "chevron.up":"chevron.down").font(.system(size:10,weight:.semibold))}.buttonStyle(.plain).help(p.expanded ? "Recolher controles":"Expandir controles")}
+                if p.compact{ExpandControl(expanded:p.expanded,accent:rgb(theme.accent)){p.expanded.toggle()}}
             }
             if p.layout=="Vertical"{art.frame(width:p.compact ? 124:110,height:p.compact ? 124:110);labels;if !p.compact || p.expanded{controls}}
             else{HStack(spacing:10){art.frame(width:48,height:48);labels;if !p.compact || p.expanded{controls}}}
