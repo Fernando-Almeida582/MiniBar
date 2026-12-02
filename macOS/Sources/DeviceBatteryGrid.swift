@@ -2,6 +2,7 @@ import SwiftUI
 struct DeviceBatteryGrid:View {
     let devices:[Battery]
     let status:String
+    @State private var hoveredDevice: Battery.ID?
     var body:some View {
         Group{
             if devices.isEmpty{Text(status).font(.caption2).opacity(0.65).lineLimit(1).frame(height:22)}
@@ -11,7 +12,30 @@ struct DeviceBatteryGrid:View {
                         HStack(spacing:6){Image(systemName:device.symbol).font(.system(size:13));Text(device.shortValue).font(.system(size:11,weight:.medium,design:.monospaced))}
                             .frame(width:68,height:22)
                             .opacity(device.percent == nil ? 0.65:0.95)
-                            .help("\(device.label)\n\(device.transport)")
+                            .contentShape(Rectangle())
+                            .onHover { inside in
+                                if inside { hoveredDevice = device.id }
+                                else if hoveredDevice == device.id { hoveredDevice = nil }
+                            }
+                            .overlay(alignment: .bottom) {
+                                if hoveredDevice == device.id {
+                                    VStack(spacing: 3) {
+                                        Text(device.name).font(.caption.bold())
+                                        Text(device.percent.map { "\($0)% de bateria" } ?? "Bateria indisponível")
+                                            .font(.caption2)
+                                    }
+                                    .multilineTextAlignment(.center)
+                                    .frame(maxWidth: 150)
+                                    .fixedSize(horizontal: true, vertical: false)
+                                    .padding(8)
+                                    .foregroundStyle(.white)
+                                    .background(Color.black.opacity(0.93), in: RoundedRectangle(cornerRadius: 7))
+                                    .alignmentGuide(.bottom) { $0[.bottom] + 26 }
+                                    .allowsHitTesting(false)
+                                    .accessibilityHidden(true)
+                                }
+                            }
+                            .zIndex(hoveredDevice == device.id ? 1 : 0)
                             .accessibilityElement(children:.ignore).accessibilityLabel(device.name)
                             .accessibilityValue(device.percent.map{"\($0) por cento"} ?? "Bateria indisponível")
                     }

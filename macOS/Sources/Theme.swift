@@ -19,8 +19,17 @@ Theme(name:"Adaptativo",bg:0x1B222C,fg:0xF9FAFC,accent:0x7AB1E8)
 }
 func rgb(_ hex:UInt32)->Color {Color(red:Double((hex>>16)&255)/255,green:Double((hex>>8)&255)/255,blue:Double(hex&255)/255)}
 func artworkColor(_ image:NSImage?)->Color {
- guard let image,let tiff=image.tiffRepresentation,let rep=NSBitmapImageRep(data:tiff)else{return rgb(0x1B222C)}
+ guard let image, let cover=image.cgImage(forProposedRect:nil,context:nil,hints:nil),
+       let context=CGContext(data:nil,width:24,height:24,bitsPerComponent:8,bytesPerRow:96,
+                             space:CGColorSpaceCreateDeviceRGB(),bitmapInfo:CGImageAlphaInfo.premultipliedLast.rawValue),
+       let bytes=context.data?.assumingMemoryBound(to:UInt8.self) else {return rgb(0x1B222C)}
+ context.interpolationQuality = .medium
+ context.draw(cover,in:CGRect(x:0,y:0,width:24,height:24))
  var r=0.0,g=0.0,b=0.0,n=0.0
- for y in stride(from:0,to:rep.pixelsHigh,by:max(1,rep.pixelsHigh/24)){for x in stride(from:0,to:rep.pixelsWide,by:max(1,rep.pixelsWide/24)){if let c=rep.colorAt(x:x,y:y)?.usingColorSpace(.deviceRGB){r+=c.redComponent;g+=c.greenComponent;b+=c.blueComponent;n+=1}}}
+ for offset in stride(from:0,to:24*96,by:4) {
+    let alpha=Double(bytes[offset+3])
+    guard alpha>0 else {continue}
+    r+=Double(bytes[offset])/alpha;g+=Double(bytes[offset+1])/alpha;b+=Double(bytes[offset+2])/alpha;n+=1
+ }
  return n>0 ? Color(red:0.07+r/n*0.25,green:0.07+g/n*0.25,blue:0.07+b/n*0.25):rgb(0x1B222C)
 }

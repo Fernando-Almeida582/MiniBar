@@ -77,9 +77,24 @@ import ServiceManagement
         rebuild() // Width changes may alter the number of device rows as well as the width.
     }
     @objc func show(){if player.presentation=="Barra de menus"{player.presentation="Ambos"};panels.forEach{$0.orderFrontRegardless()}}
+    private var lastStatus: StatusSnapshot?
+    private struct StatusSnapshot: Equatable {
+        let presentation: String
+        let showTitle: Bool
+        let title: String
+        let artist: String
+        let playing: Bool
+        let artwork: ObjectIdentifier?
+    }
+
     func updateStatusItem(){
         guard let button=status?.button else{return}
         let inBar=player.presentation != "Widget"
+        let snapshot = StatusSnapshot(presentation: player.presentation, showTitle: player.menuBarTitle,
+                                      title: player.track.title, artist: player.track.artist, playing: player.track.playing,
+                                      artwork: inBar ? player.artwork.map(ObjectIdentifier.init) : nil)
+        guard snapshot != lastStatus else { return }
+        lastStatus = snapshot
         status.length=inBar && player.menuBarTitle ? NSStatusItem.variableLength:NSStatusItem.squareLength
         button.title=inBar && player.menuBarTitle ? String((player.track.title.isEmpty ? "MiniBar":player.track.title).prefix(28)):""
         button.font=NSFont.systemFont(ofSize:12,weight:.medium);button.imagePosition = .imageLeading
@@ -103,6 +118,7 @@ import ServiceManagement
     func visibility(){
         updateStatusItem();guard !offscreenValidation else{return}
         guard player.placement != "Flutuante",player.hideFullscreen else{for panel in panels where !panel.isVisible{panel.orderFrontRegardless()};return}
+        guard !panels.isEmpty else { return }
         let windows=CGWindowListCopyWindowInfo([.optionOnScreenOnly,.excludeDesktopElements],kCGNullWindowID) as? [[String:Any]] ?? []
         let primaryHeight=NSScreen.screens.first?.frame.maxY ?? 0
         for panel in panels {
@@ -148,7 +164,7 @@ struct Widget:View {
                 if p.showBattery{batterySummary}
             }
         }.padding(p.compact ? 10:14).frame(maxWidth:.infinity,maxHeight:.infinity)
-        .foregroundStyle(rgb(theme.fg)).background(p.theme=="Adaptativo" ? artworkColor(p.artwork):rgb(theme.bg).opacity(p.theme=="Padrão (transparente)" ? 0.55:0.96),in:RoundedRectangle(cornerRadius:16))
+        .foregroundStyle(rgb(theme.fg)).background(p.theme=="Adaptativo" ? p.adaptiveColor:rgb(theme.bg).opacity(p.theme=="Padrão (transparente)" ? 0.55:0.96),in:RoundedRectangle(cornerRadius:16))
         .overlay{RoundedRectangle(cornerRadius:16).strokeBorder(rgb(theme.accent).opacity(0.25))}
         .contextMenu{Button("Abrir origem"){p.command("open")};Button(p.compact ? "Tamanho padrão":"Tamanho compacto"){p.compact.toggle()};Button("Somente na barra de menus"){p.presentation="Barra de menus"};Button("Preferências…"){(NSApp.delegate as? AppDelegate)?.preferences()};Divider();Button("Sair"){NSApp.terminate(nil)}}
     }

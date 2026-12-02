@@ -4,7 +4,8 @@ import ServiceManagement
 
 @MainActor final class Player:ObservableObject {
     @Published var track=Track()
-    @Published var artwork:NSImage?
+    @Published var artwork:NSImage? { didSet { adaptiveColor = artworkColor(artwork) } }
+    private(set) var adaptiveColor = rgb(0x1B222C)
     @Published var lines=[LyricLine]()
     @Published var battery=[Battery](){didSet{if oldValue.count != battery.count{onLayout?()}}}
     @Published var batteryStatus="Consultando dispositivos…"
@@ -66,14 +67,21 @@ import ServiceManagement
                 do{if let t=try nativeTrack(app){candidates.append(t)}}catch{errors.append(error.localizedDescription)}
             }
             if (source=="Automática" || source=="Navegador"),let browser=browserTrack(){candidates.append(browser)}
-            let chosen=candidates.first(where:{$0.playing}) ?? candidates.first ?? Track()
+            var displayTrack=candidates.first(where:{$0.playing}) ?? candidates.first ?? Track()
+            // The browser timestamp is only used to check freshness in browserTrack().
+            displayTrack.updated=0
+            let chosen=displayTrack
             var image:NSImage?;if chosen.key != oldKey && ["Music","Spotify"].contains(chosen.source){image=try? nativeArtwork(chosen.source)}
             else if chosen.key != oldKey,let url=URL(string:chosen.artwork),url.scheme=="https" {image=NSImage(contentsOf:url)}
             Task{@MainActor in guard let self else{return};self.polling=false
-                let changed=self.track.key != chosen.key;self.track=chosen
+                let changed=self.track.key != chosen.key
+                if self.track != chosen { self.track=chosen }
                 if changed{self.artwork=image;self.loadLyrics()}
                 self.adaptWidth(reset:changed)
-                if !errors.isEmpty && chosen.title.isEmpty{self.error=errors.joined(separator:"\n")}
+                if !errors.isEmpty && chosen.title.isEmpty {
+                    let message = errors.joined(separator:"\n")
+                    if self.error != message { self.error = message }
+                }
             }
         }
     }
@@ -103,8 +111,10 @@ import ServiceManagement
         }
     }
     func publishBatteries(){
-        battery=visibleBatteries(fast:fastBatteryCache,details:detailsBatteryCache)
-        batteryStatus=battery.isEmpty ? "Nenhum dispositivo com bateria detectado":""
+        let devices = visibleBatteries(fast:fastBatteryCache,details:detailsBatteryCache)
+        if battery != devices { battery = devices }
+        let status = devices.isEmpty ? "Nenhum dispositivo com bateria detectado" : ""
+        if batteryStatus != status { batteryStatus = status }
     }
     func adaptWidth(reset:Bool){
         let text=showLyrics && !lyric.isEmpty ? lyric:track.title
