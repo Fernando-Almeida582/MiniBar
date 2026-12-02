@@ -1,0 +1,28 @@
+name: Windows Rust
+on:
+  push:
+    paths: ['Rust/**', '.github/workflows/windows-rust.yml']
+  pull_request:
+    paths: ['Rust/**', '.github/workflows/windows-rust.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-2022
+    defaults:
+      run:
+        working-directory: Rust
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test
+        run: cargo test --locked
+      - name: Build
+        run: cargo build --locked --release
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MiniBar-Windows-Rust-x64
+          path: Rust/target/release/MiniBar.exe
+          if-no-files-found: error

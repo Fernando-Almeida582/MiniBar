@@ -26,6 +26,7 @@ use windows::{
     core::{PCWSTR, w},
 };
 const TRAY: u32 = WM_APP + 1;
+const SIZE_TOGGLE: i32 = 6;
 thread_local! {static APP:RefCell<Option<Rc<RefCell<App>>>>=const{RefCell::new(None)};}
 #[derive(Clone, Default)]
 struct Boxes {
@@ -35,6 +36,7 @@ struct Boxes {
     cover: Rect,
     media: Rect,
     battery: Rect,
+    size_toggle: Rect,
 }
 struct View {
     hwnd: HWND,
@@ -89,6 +91,7 @@ pub struct App {
     title_width: f64,
     lyric_width: f64,
     track_key: String,
+    expanded: bool,
     manual_pause: Option<(String, Instant)>,
     press: Option<Press>,
     tray_icon: HICON,
@@ -166,6 +169,7 @@ pub fn run(
             title_width: 143.,
             lyric_width: 235.,
             track_key: String::new(),
+            expanded: true,
             manual_pause: None,
             press: None,
             tray_icon,
@@ -551,16 +555,24 @@ impl App {
             let view = &mut self.views[index];
             let dpi = (GetDpiForWindow(view.hwnd).max(96) as f64 / 96.).max(1.);
             let media_height = 28.;
-            let widget_height: f64 = 6.
-                + if config.battery_visible {
-                    if self.state.batteries.is_empty() {
-                        40.
-                    } else {
-                        29.
-                    }
-                } else {
-                    28.
-                };
+            let show_details = self.expanded;
+            let show_battery = config.battery_visible && show_details;
+            let show_controls = config.media_visible && show_details;
+            let cover_size: f64 = if !config.media_visible {
+                0.
+            } else if config.floating {
+                if config.compact { 34. } else { 46. }
+            } else {
+                27.
+            };
+            let battery_height: f64 = if !show_battery {
+                0.
+            } else if self.state.batteries.is_empty() {
+                40.
+            } else {
+                29.
+            };
+            let widget_height = 6. + cover_size.max(media_height).max(battery_height);
             let scale = layout::uniform_scale(
                 dpi,
                 maximum_scale,
@@ -571,7 +583,7 @@ impl App {
             );
             let scale_changed = (view.scale - scale).abs() > 0.001;
             view.scale = scale;
-            let control_y = ((widget_height - 6. - 28.) / 2.).floor() + 3.;
+            let control_y = (widget_height - media_height) / 2.;
             if !config.floating
                 && config.hide_in_full_screen
                 && native::fullscreen(view.hwnd, &view.display)
@@ -582,7 +594,7 @@ impl App {
             }
             let portrait = config.floating && config.vertical;
             let battery_count = self.state.batteries.len().min(4);
-            let battery_width = if config.battery_visible {
+            let battery_width = if show_battery {
                 if battery_count == 0 {
                     136.
                 } else {
@@ -591,18 +603,23 @@ impl App {
             } else {
                 0.
             };
-            let mut text_width = if self.lyric {
+            let preferred_text_width = if self.lyric {
                 self.lyric_width
             } else {
                 self.title_width
             };
+            let preferred_text_width = if config.compact {
+                preferred_text_width.min(152.)
+            } else {
+                preferred_text_width
+            };
             let fixed =
-                12. + if config.media_visible {
-                    78. + 38. + 5.
+                36. + if config.media_visible {
+                    (if show_controls { 78. } else { 0. }) + cover_size + 16.
                 } else {
                     0.
                 } + battery_width
-                    + if config.battery_visible { 8. } else { 0. };
+                    + if show_battery { 8. } else { 0. };
             let slot = if !config.floating {
                 let occupied = self
                     .spaces
@@ -611,7 +628,7 @@ impl App {
                     .get(&view.display.handle)
                     .cloned();
                 let requested = unit(
-                    fixed + if config.media_visible { text_width } else { 0. },
+                    fixed + if config.media_visible { preferred_text_width } else { 0. },
                     scale,
                 );
                 let minimum = unit(fixed + if config.media_visible { 55. } else { 0. }, scale);
@@ -629,38 +646,32 @@ impl App {
             } else {
                 None
             };
-            text_width =
-                text_width.min(((view.display.work.width() as f64 / scale) - fixed - 16.).max(55.));
-            if let Some(s) = slot {
-                if config.media_visible {
-                    text_width = text_width.min((s.width as f64 / scale - fixed).max(55.));
-                }
+            let text_width = if config.floating && self.lyric && !config.compact {
+                235.
+            } else {
+                preferred_text_width.min(slot.map_or(f64::INFINITY, |slot| {
+                    (slot.width as f64 / scale - fixed).max(55.)
+                }))
             }
-            if config.floating {
-                text_width = if portrait {
-                    108.
-                } else if self.lyric {
-                    235.
-                } else {
-                    self.title_width
-                };
-            }
-            text_width =
-                text_width.min((view.display.work.width() as f64 / scale - fixed - 16.).max(55.));
+            .min((view.display.work.width() as f64 / scale - fixed - 16.).max(55.));
             let (width, height, boxes) = if portrait {
                 let mut b = Boxes::default();
-                let mut y = 8.;
+                b.size_toggle = r(98., 4., 24., 22., scale);
+                let mut y = 30.;
                 if config.media_visible {
+                    let art = if config.compact { 64. } else { 88. };
+                    b.cover = r((128. - art) / 2., y, art, art, scale);
+                    y += art + 6.;
+                    b.media = r(10., y, 108., media_height, scale);
+                    y += media_height + 4.;
+                }
+                if show_controls {
                     b.previous = r(23., y, 26., 28., scale);
                     b.play = r(49., y, 26., 28., scale);
                     b.next = r(75., y, 26., 28., scale);
                     y += 33.;
-                    b.cover = r(38., y, 52., 52., scale);
-                    y += 57.;
-                    b.media = r(10., y, 108., media_height, scale);
-                    y += media_height + 4.;
                 }
-                if config.battery_visible {
+                if show_battery {
                     b.battery = r(
                         8.,
                         y,
@@ -683,22 +694,24 @@ impl App {
                 let mut b = Boxes::default();
                 let mut x = 6.;
                 if config.media_visible {
+                    b.cover = r(x, (widget_height - cover_size) / 2., cover_size, cover_size, scale);
+                    x += cover_size + 11.;
+                    b.media = r(x, control_y, text_width, media_height, scale);
+                    x += text_width + 5.;
+                }
+                if show_controls {
                     b.previous = r(x, control_y, 26., 28., scale);
                     b.play = r(x + 26., control_y, 26., 28., scale);
                     b.next = r(x + 52., control_y, 26., 28., scale);
                     x += 78.;
-                    b.cover = r(x + 4., control_y, 27., 27., scale);
-                    x += 38.;
-                    b.media = r(x, control_y, text_width, media_height, scale);
-                    x += text_width + 5.;
                 }
-                if config.battery_visible {
+                if show_battery {
                     x += 4.;
-                    let badge_height = if battery_count == 0 { 40. } else { 29. };
-                    b.battery = r(x, 3., battery_width, badge_height, scale);
+                    b.battery = r(x, (widget_height - battery_height) / 2., battery_width, battery_height, scale);
                     x += battery_width + 4.;
                 }
-                (unit(x + 6., scale), unit(widget_height, scale), b)
+                b.size_toggle = r(x, (widget_height - 22.) / 2., 24., 22., scale);
+                (unit(x + 30., scale), unit(widget_height, scale), b)
             };
             let resized = width != view.width || height != view.height;
             if resized {
@@ -825,6 +838,22 @@ impl App {
                         unit(16., v.scale),
                     );
                 }
+                let pressed = self.press.as_ref().is_some_and(|p| {
+                    p.hwnd == v.hwnd && p.hit == SIZE_TOGGLE && !p.dragged
+                });
+                let button = theme::mix(t.surface, t.accent, if pressed { 0.53 } else { 0.20 });
+                let surface = if v.hover == SIZE_TOGGLE || pressed {
+                    button
+                } else {
+                    theme::mix(t.surface, t.text, 0.12) | 0xff000000
+                };
+                c.round(b.size_toggle, surface, t.border, unit(8., v.scale));
+                c.text(
+                    b.size_toggle,
+                    if self.expanded { "\u{e70e}" } else { "\u{e70d}" },
+                    11., t.text, false, true, true,
+                );
+                let portrait = config.floating && config.vertical;
                 if config.media_visible {
                     if v.hover == 4 && !m.source.is_empty() {
                         let pressed = self
@@ -855,6 +884,9 @@ impl App {
                         ),
                         (3, b.next, "\u{e893}", m.next),
                     ] {
+                        if rect.width() == 0 {
+                            continue;
+                        }
                         if enabled
                             && (v.hover == hit
                                 || (hit == 2 && self.manual_pause.is_some() && !m.playing))
@@ -899,10 +931,10 @@ impl App {
                         bottom: mid,
                         ..b.media
                     };
-                    if v.hover == 4 && !self.lyric {
+                    if v.hover == 4 && !self.lyric && !portrait {
                         c.scrolling_text(title_rect, &self.title, 11., t.text, hover_elapsed);
                     } else {
-                        c.text(title_rect, &self.title, 11., t.text, true, false, false);
+                        c.text(title_rect, &self.title, 11., t.text, true, portrait, false);
                     }
                     c.text(
                         Rect {
@@ -914,11 +946,11 @@ impl App {
                         10.,
                         t.detail,
                         false,
-                        false,
+                        portrait,
                         false,
                     );
                 }
-                if config.battery_visible {
+                if b.battery.width() > 0 {
                     if self.state.batteries.is_empty() {
                         let top = Rect {
                             bottom: b.battery.top + unit(18., v.scale),
@@ -999,6 +1031,9 @@ impl App {
     fn hit(&self, index: usize, x: i32, y: i32) -> i32 {
         let v = &self.views[index];
         let c = self.cfg();
+        if v.boxes.size_toggle.contains(x, y) {
+            return SIZE_TOGGLE;
+        }
         if c.media_visible {
             for (id, rect) in [
                 (1, v.boxes.previous),
@@ -1025,7 +1060,8 @@ impl App {
         0
     }
     fn transparent_hover(&mut self) {
-        if self.cfg().theme != 12 {
+        let config = self.cfg();
+        if config.theme != 12 {
             unsafe {
                 let _ = KillTimer(Some(self.root), 3);
             }
@@ -1059,6 +1095,7 @@ impl App {
                 v.hover_since = Instant::now();
                 changed = true;
                 if hit == 4
+                    && !(config.floating && config.vertical)
                     && !self.lyric
                     && paint::measure(&self.title, 11., v.scale) > v.boxes.media.width()
                 {
@@ -1229,7 +1266,7 @@ impl App {
             let v = &self.views[i];
             let box_ = window_rect(v.hwnd);
             let hit = self.hit(i, cursor.x - box_.left, cursor.y - box_.top);
-            if hit == 4 && self.state.media.seek && self.press.is_none() {
+            if self.expanded && hit == 4 && self.state.media.seek && self.press.is_none() {
                 self.show_overlay(i, OverlayKind::Seek);
                 return;
             }
@@ -1245,6 +1282,11 @@ impl App {
                         .into(),
                     ),
                     3 => Some("Próxima".into()),
+                    SIZE_TOGGLE => Some(if self.expanded {
+                        "Recolher controles".into()
+                    } else {
+                        "Expandir controles".into()
+                    }),
                     5 => Some(if self.state.battery_error {
                         "Não foi possível consultar a bateria dos dispositivos.".into()
                     } else if self.state.batteries.is_empty() {
@@ -1398,6 +1440,11 @@ impl App {
         }
     }
     fn click(&mut self, hit: i32) {
+        if hit == SIZE_TOGGLE {
+            self.expanded = !self.expanded;
+            self.refresh_layout();
+            return;
+        }
         let media = &self.state.media;
         let command = match hit {
             1 if media.previous => Some(Command::Previous),
@@ -1546,7 +1593,9 @@ impl App {
                         self.views[index].hover = hit;
                         self.views[index].hover_since = Instant::now();
                         let _ = InvalidateRect(Some(hwnd), None, false);
+                        let config = self.cfg();
                         if hit == 4
+                            && !(config.floating && config.vertical)
                             && !self.lyric
                             && paint::measure(&self.title, 11., self.views[index].scale)
                                 > self.views[index].boxes.media.width()
@@ -1559,6 +1608,7 @@ impl App {
                         2 => self.state.media.toggle,
                         3 => self.state.media.next,
                         4 => !self.state.media.source.is_empty(),
+                        SIZE_TOGGLE => true,
                         _ => false,
                     };
                     if let Ok(cursor) =
@@ -1623,7 +1673,7 @@ impl App {
                             cfg.y = Some(r.top);
                             let _ = cfg.save();
                             *self.config.lock().unwrap_or_else(|e| e.into_inner()) = cfg;
-                        } else if !press.dragged {
+                        } else if !press.dragged && press.hit == self.hit(index, point(lp).0, point(lp).1) {
                             self.click(press.hit);
                         }
                     }
@@ -1758,6 +1808,13 @@ impl App {
             let _ = AppendMenuW(root, MF_POPUP, position.0 as usize, w!("Posição"));
             let _ = AppendMenuW(root, MF_POPUP, show.0 as usize, w!("Exibir"));
             let _ = AppendMenuW(root, MF_POPUP, themes.0 as usize, w!("Tema"));
+            if let Ok(size) = CreatePopupMenu() {
+                add(size, 501, "Compacto", config.compact, true);
+                add(size, 502, "Grande", !config.compact, true);
+                if AppendMenuW(root, MF_POPUP, size.0 as usize, w!("Tamanho")).is_err() {
+                    let _ = DestroyMenu(size);
+                }
+            }
             let _ = AppendMenuW(root, MF_SEPARATOR, 0, None);
             add(
                 root,
@@ -1831,16 +1888,28 @@ impl App {
                 203 => c.hide_in_full_screen = !c.hide_in_full_screen,
                 205 => c.uniform_monitor_size = !c.uniform_monitor_size,
                 204 => c.show_track_lyrics = !c.show_track_lyrics,
+                501 => c.compact = true,
+                502 => c.compact = false,
                 300..=312 => c.theme = (id - 300) as usize,
                 _ => {}
             }
-            let _ = c.save();
-            *self.config.lock().unwrap_or_else(|e| e.into_inner()) = c;
-            self.last_display_scan = Instant::now() - Duration::from_secs(2);
-            self.sync_views();
-            self.tick();
-            for v in &self.views {
-                let _ = InvalidateRect(Some(v.hwnd), None, false);
+            self.apply_config(c);
+        }
+    }
+
+    fn apply_config(&mut self, config: Config) {
+        let _ = config.save();
+        *self.config.lock().unwrap_or_else(|e| e.into_inner()) = config;
+        self.refresh_layout();
+    }
+
+    fn refresh_layout(&mut self) {
+        self.hide_overlay();
+        self.last_display_scan = Instant::now() - Duration::from_secs(2);
+        self.tick();
+        for view in &self.views {
+            unsafe {
+                let _ = InvalidateRect(Some(view.hwnd), None, false);
             }
         }
     }

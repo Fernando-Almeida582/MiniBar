@@ -6,6 +6,7 @@ use std::{fs, path::PathBuf};
 pub struct Config {
     pub floating: bool,
     pub vertical: bool,
+    pub compact: bool,
     pub behind: bool,
     pub dock_behind: bool,
     pub window_behavior_version: u32,
@@ -24,6 +25,7 @@ impl Default for Config {
         Self {
             floating: false,
             vertical: false,
+            compact: false,
             behind: false,
             dock_behind: false,
             window_behavior_version: 1,
@@ -103,6 +105,7 @@ mod tests {
         assert!(!c.hide_in_full_screen);
         assert_eq!(c.x, Some(-600));
         assert!(c.battery_visible);
+        assert!(!c.compact);
     }
     #[test]
     fn defaults_safe() {
