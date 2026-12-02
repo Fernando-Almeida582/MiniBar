@@ -32,3 +32,20 @@ test('background routes a native command to the selected media tab and frame',as
   assert.equal(selected[0],7);assert.equal(selected[1].active,true);
   assert.equal(focused[0],3);assert.equal(focused[1].state,"normal");assert.equal(focused[1].focused,true);
 });
+
+test('background keeps the last playing tab when it pauses',()=>{
+  let message,posted;
+  const port={onDisconnect:{addListener(){}},onMessage:{addListener(){}},postMessage(track){posted=track}};
+  const chrome={runtime:{connectNative(){return port},onMessage:{addListener(fn){message=fn}}}};
+  vm.runInNewContext(source('background.js'),{chrome});
+  const report=(id,playing)=>message({type:'track',track:{source:'Browser',playing,updated:Date.now()/1000}},{tab:{id}});
+  report(5,false);
+  report(7,true);
+  report(7,false);
+  report(5,false);
+  assert.equal(posted.tabID,7);
+  assert.equal(posted.playing,false);
+  report(5,true);
+  assert.equal(posted.tabID,5);
+  assert.equal(posted.playing,true);
+});

@@ -39,6 +39,7 @@ import ServiceManagement
     private let commandQueue = DispatchQueue(label: "br.com.fhcalmeida.minibar.commands", qos: .userInitiated)
     private let artworkQueue = DispatchQueue(label: "br.com.fhcalmeida.minibar.artwork", qos: .utility)
     private var browserToRefresh: String?
+    private var lastForegroundMediaApp: String?
     let batteryQueue=DispatchQueue(label:"br.com.fhcalmeida.minibar.battery",qos:.utility)
     @Published var pollingBattery=false
     let detailsQueue=DispatchQueue(label:"br.com.fhcalmeida.minibar.battery-details",qos:.background)
@@ -77,8 +78,18 @@ import ServiceManagement
     func tick(){
         onVisibility?();guard !polling else{return};polling=true;ticks+=1
         let source = self.source
-        let browserToRefresh = self.browserToRefresh
+        let foreground = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
+        let isBrowser = ScriptableBrowser.all.contains { $0.id == foreground }
+        let isNative = nativeSources.contains { appID($0) == foreground }
+        var preferredApp: String?
+        if (isBrowser || isNative), foreground != lastForegroundMediaApp {
+            lastForegroundMediaApp = foreground
+            preferredApp = foreground
+        }
+        let browserToRefresh = self.browserToRefresh ?? (isBrowser ? preferredApp : nil)
         self.browserToRefresh = nil
+        let current = track
+        let preferred = preferredApp
         let useAutomation = automateBrowsers
         let automation = browserAutomation
         queue.async{[weak self] in
@@ -94,7 +105,7 @@ import ServiceManagement
                     errors.append(contentsOf: browserErrors)
                 }
             }
-            var displayTrack=candidates.first(where:{$0.playing}) ?? candidates.first ?? Track()
+            var displayTrack = selectMedia(candidates, current: current, preferredApp: preferred)
             // The browser timestamp is only used to check freshness in browserTrack().
             displayTrack.updated=0
             let chosen=displayTrack

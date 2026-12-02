@@ -8,6 +8,20 @@ func selfTest()throws {
     let track=Track(source:"Browser",title:"Música",artist:"Artista",duration:200,position:12,playing:true,tabID:5,updated:1)
     let data=try JSONEncoder().encode(track);try check(try JSONDecoder().decode(Track.self,from:data)==track,"Protocolo navegador")
     try check(track.localKey.count==64,"Chave local segura")
+    var paused = track
+    paused.playing = false
+    var otherTab = paused
+    otherTab.tabID = 8
+    let spotify = Track(source: "Spotify", title: "Outra música")
+    try check(selectMedia([otherTab, spotify, paused], current: track, preferredApp: nil).tabID == 5,
+              "Pausar preserva a aba atual, inclusive entre faixas com o mesmo título")
+    try check(selectMedia([otherTab, spotify, paused], current: track, preferredApp: appID("Spotify")) == spotify,
+              "Trocar para outro aplicativo seleciona sua faixa pausada")
+    otherTab.playing = true
+    try check(selectMedia([spotify, paused, otherTab], current: track, preferredApp: appID("Spotify")) == otherTab,
+              "Reprodução ativa tem prioridade sobre mídia pausada")
+    try check(selectMedia([paused, spotify], current: spotify, preferredApp: nil) == spotify,
+              "Pausar preserva a mídia do aplicativo")
     let command=BrowserCommand(action:"seek",position:23,tabID:5)
     try check(try JSONDecoder().decode(BrowserCommand.self,from:JSONEncoder().encode(command)).position==23,"Protocolo de comandos")
     let accessory=parseAccessoryPower("Now drawing from 'AC Power'\n -Headset Teste (id=123)\t50%; discharging present: true\n -Ausente (id=456)\t90%; present: false\n -Sem Leitura (id=789)\t(no estimate); present: true")

@@ -9,6 +9,26 @@ struct Track:Equatable,Codable {
     var key:String{source+"|"+title+"|"+artist+"|"+album+"|"+(browserTab?.identity ?? "")}
     var localKey:String{SHA256.hash(data:Data((title+"|"+artist).utf8)).map{String(format:"%02x",$0)}.joined()}
 }
+func selectMedia(_ candidates: [Track], current: Track, preferredApp: String?) -> Track {
+    let sameSession: (Track) -> Bool = { candidate in
+        guard candidate.source == current.source else { return false }
+        if let tab = current.browserTab {
+            return candidate.browserTab?.browser == tab.browser && candidate.browserTab?.identity == tab.identity
+        }
+        if current.source == "Browser" { return candidate.tabID == current.tabID }
+        return true
+    }
+    let retained = candidates.first(where: sameSession)
+    let preferred = preferredApp.flatMap { id in
+        candidates.first {
+            $0.browserTab?.browser == id || (nativeSources.contains($0.source) && appID($0.source) == id)
+        }
+    }
+    if let preferred, preferred.playing { return preferred }
+    if let retained, retained.playing { return retained }
+    return candidates.first(where: \.playing) ?? preferred ?? retained ?? candidates.first ?? Track()
+}
+
 struct LyricLine:Equatable {var time:Double;var text:String}
 func parseLRC(_ text:String)->[LyricLine] {
     let regex=try! NSRegularExpression(pattern:#"\[(\d+):(\d+(?:\.\d+)?)\]"#)
