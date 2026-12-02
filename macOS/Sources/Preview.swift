@@ -14,7 +14,8 @@ import SwiftUI
     NSColor.white.set();symbol.draw(in:NSRect(x:74,y:64,width:108,height:128))
     image.unlockFocus();player.artwork=image
     try FileManager.default.createDirectory(at:directory,withIntermediateDirectories:true)
-    for (name,vertical,compact,expanded) in [("compacto-horizontal",false,true,false),("compacto-vertical",true,true,false),("compacto-expandido",false,true,true),("padrao",false,false,true),("horizontal-capa-paisagem-compacto",false,true,true),("horizontal-capa-paisagem-padrao",false,false,true),("dois-dispositivos-horizontal",false,true,true),("dois-dispositivos-vertical",true,true,true),("seis-dispositivos-vertical",true,true,true)] {
+    for (name,vertical,compact,expanded) in [("compacto-horizontal",false,true,false),("compacto-vertical",true,true,false),("compacto-expandido",false,true,true),("padrao",false,false,true),("horizontal-capa-paisagem-compacto",false,true,true),("horizontal-capa-paisagem-padrao",false,false,true),("dois-dispositivos-horizontal",false,true,true),("dois-dispositivos-vertical",true,true,true),("seis-dispositivos-vertical",true,true,true),("dois-dispositivos-claro",false,true,true)] {
+        player.theme=name.contains("claro") ? "Claro":"Escuro"
         if name.contains("dispositivos") {
             player.battery=[Battery(name:"Fone Bluetooth",percent:50,kind:.headphones),Battery(name:"Teclado Bluetooth",percent:nil,kind:.keyboard)]
             if name.contains("seis"){player.battery += [Battery(name:"Mouse",percent:75,kind:.mouse),Battery(name:"Controle",percent:30,kind:.gameController),Battery(name:"Caixa",percent:80,kind:.speaker),Battery(name:"Telefone",percent:90,kind:.phone)]}

@@ -4,13 +4,13 @@ struct DeviceBatteryGrid:View {
     let status:String
     var body:some View {
         Group{
-            if devices.isEmpty{Text(status).font(.caption2).foregroundStyle(.secondary).lineLimit(1).frame(height:22)}
+            if devices.isEmpty{Text(status).font(.caption2).opacity(0.65).lineLimit(1).frame(height:22)}
             else{
                 DeviceBatteryLayout{
                     ForEach(devices){device in
                         HStack(spacing:6){Image(systemName:device.symbol).font(.system(size:13));Text(device.shortValue).font(.system(size:11,weight:.medium,design:.monospaced))}
                             .frame(width:68,height:22)
-                            .foregroundStyle(.primary.opacity(device.percent == nil ? 0.65:0.95))
+                            .opacity(device.percent == nil ? 0.65:0.95)
                             .help("\(device.label)\n\(device.transport)")
                             .accessibilityElement(children:.ignore).accessibilityLabel(device.name)
                             .accessibilityValue(device.percent.map{"\($0) por cento"} ?? "Bateria indisponível")
