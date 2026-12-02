@@ -154,38 +154,6 @@ impl Canvas {
         if pixels.is_empty() {
             return;
         }
-        self.blend_pixels(r, &pixels);
-    }
-
-    pub fn smooth_pill(&self, r: Rect, color: u32) {
-        let (width, height) = (r.width(), r.height());
-        if width == 0 || height == 0 {
-            return;
-        }
-
-        let radius = f64::from(width.min(height)) / 2.;
-        let half_width = f64::from(width) / 2.;
-        let half_height = f64::from(height) / 2.;
-        let [blue, green, red, _] = color.to_le_bytes();
-        let mut pixels = Vec::with_capacity(width as usize * height as usize * 4);
-        for y in 0..height {
-            let dy = ((f64::from(y) + 0.5 - half_height).abs() - (half_height - radius)).max(0.);
-            for x in 0..width {
-                let dx = ((f64::from(x) + 0.5 - half_width).abs() - (half_width - radius)).max(0.);
-                let coverage = (radius + 0.5 - dx.hypot(dy)).clamp(0., 1.);
-                let premultiply = |channel| (f64::from(channel) * coverage).round() as u8;
-                pixels.extend_from_slice(&[
-                    premultiply(blue),
-                    premultiply(green),
-                    premultiply(red),
-                    premultiply(u8::MAX),
-                ]);
-            }
-        }
-        self.blend_pixels(r, &pixels);
-    }
-
-    fn blend_pixels(&self, r: Rect, pixels: &[u8]) {
         unsafe {
             let mut info = BITMAPINFO::default();
             info.bmiHeader.biSize = std::mem::size_of::<BITMAPINFOHEADER>() as u32;

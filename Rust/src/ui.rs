@@ -30,7 +30,6 @@ const SIZE_TOGGLE: i32 = 6;
 const DRAG_GRIP: i32 = 7;
 const INLINE_SEEK: i32 = 8;
 const INLINE_SEEK_HEIGHT: f64 = 43.;
-const TIMELINE_BLUE: u32 = 0xFF7AB1E8;
 const BATTERY_HIT_START: i32 = 20;
 const SEEK_WIDTH: i32 = 324;
 const SEEK_HEIGHT: i32 = 64;
@@ -1545,36 +1544,23 @@ impl App {
         let duration = self.state.media.duration.max(1);
         let value = value.clamp(0, duration);
         let thumb = area.left + (area.width() as f64 * value as f64 / duration as f64).round() as i32;
-        let progress = if self.cfg().timeline_follows_theme {
-            t.accent
-        } else {
-            TIMELINE_BLUE
-        };
         let track = theme::mix(t.surface, t.text, 0.24);
-        c.smooth_pill(rail, track);
+        c.round(rail, track, track, rail_height);
         if thumb > area.left {
-            c.smooth_pill(Rect { right: thumb, ..rail }, progress);
+            c.round(Rect { right: thumb, ..rail }, t.accent, t.accent, rail_height);
         }
         let radius = unit(if dragging { 8. } else { 6. }, scale);
-        let marker = Rect {
-            left: thumb - radius,
-            right: thumb + radius,
-            top: center - radius,
-            bottom: center + radius,
-        };
-        c.smooth_pill(marker, if dragging { progress } else { t.text });
-        if dragging {
-            let inset = unit(2., scale);
-            c.smooth_pill(
-                Rect {
-                    left: marker.left + inset,
-                    right: marker.right - inset,
-                    top: marker.top + inset,
-                    bottom: marker.bottom - inset,
-                },
-                t.text,
-            );
-        }
+        c.round(
+            Rect {
+                left: thumb - radius,
+                right: thumb + radius,
+                top: center - radius,
+                bottom: center + radius,
+            },
+            t.text,
+            if dragging { t.accent } else { t.border },
+            radius * 2,
+        );
         let top = area.top + unit(if inline { 22. } else { 8. }, scale);
         let label = Rect { top, bottom: top + unit(20., scale), ..area };
         c.text(label, &crate::model::time(value), 11., t.text, true, false, false);
@@ -2026,13 +2012,6 @@ impl App {
                 config.uniform_monitor_size,
                 !config.floating,
             );
-            add(
-                show,
-                206,
-                "Usar a cor do tema na barra de progresso",
-                config.timeline_follows_theme,
-                true,
-            );
             for (i, t) in theme::THEMES.iter().enumerate() {
                 add(themes, 300 + i, t.name, config.theme == i, true);
             }
@@ -2118,7 +2097,6 @@ impl App {
                 202 => c.battery_visible = !c.battery_visible,
                 203 => c.hide_in_full_screen = !c.hide_in_full_screen,
                 205 => c.uniform_monitor_size = !c.uniform_monitor_size,
-                206 => c.timeline_follows_theme = !c.timeline_follows_theme,
                 204 => c.show_track_lyrics = !c.show_track_lyrics,
                 501 => c.compact = true,
                 502 => c.compact = false,
