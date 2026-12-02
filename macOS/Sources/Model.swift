@@ -14,6 +14,13 @@ import ServiceManagement
     @Published var presentation:String {didSet{defaults.set(presentation,forKey:"presentation");onLayout?()}}
     @Published var menuBarTitle:Bool {didSet{defaults.set(menuBarTitle,forKey:"menuBarTitle")}}
     @Published var expanded=true {didSet{onLayout?()}}
+    @Published var automateBrowsers: Bool {
+        didSet {
+            defaults.set(automateBrowsers, forKey: "automateBrowsers")
+            if polling { refreshAfterPoll = true } else { tick() }
+        }
+    }
+    private let browserAutomation = BrowserAutomation()
     @Published var source:String {didSet{defaults.set(source,forKey:"source");tick()}}
     @Published var theme:String {didSet{defaults.set(theme,forKey:"theme")}}
     @Published var layout:String {didSet{defaults.set(layout,forKey:"layout");onLayout?()}}
@@ -39,6 +46,7 @@ import ServiceManagement
     var lyricsTask:Task<Void,Never>?
     init(defaults:UserDefaults = .standard){
         self.defaults=defaults
+        automateBrowsers = defaults.bool(forKey: "automateBrowsers")
         compact=true;presentation=defaults.string(forKey:"presentation") ?? "Widget";menuBarTitle=defaults.object(forKey:"menuBarTitle") as? Bool ?? true
         source=defaults.string(forKey:"source") ?? "Automática";theme=defaults.string(forKey:"theme") ?? "Escuro";layout="Horizontal";placement=defaults.string(forKey:"placement") ?? "Flutuante"
         multiple=defaults.bool(forKey:"multiple");behind=defaults.bool(forKey:"behind");hideFullscreen=defaults.object(forKey:"hideFullscreen") as? Bool ?? true;showBattery=defaults.object(forKey:"showBattery") as? Bool ?? true
@@ -61,12 +69,21 @@ import ServiceManagement
     func tick(){
         onVisibility?();guard !polling else{return};polling=true;ticks+=1
         let source=self.source;let oldKey=track.key
+        let useAutomation = automateBrowsers
+        let automation = browserAutomation
         queue.async{[weak self] in
             var candidates=[Track]();var errors=[String]()
-            for app in ["Spotify","Music"] where source=="Automática" || source==app {
+            for app in nativeSources where source=="Automática" || source==app {
                 do{if let t=try nativeTrack(app){candidates.append(t)}}catch{errors.append(error.localizedDescription)}
             }
-            if (source=="Automática" || source=="Navegador"),let browser=browserTrack(){candidates.append(browser)}
+            if source == "Automática" || source == "Navegador" {
+                if let browser = browserTrack() { candidates.append(browser) }
+                if useAutomation {
+                    let (tracks, browserErrors) = automation.poll()
+                    candidates.append(contentsOf: tracks)
+                    errors.append(contentsOf: browserErrors)
+                }
+            }
             var displayTrack=candidates.first(where:{$0.playing}) ?? candidates.first ?? Track()
             // The browser timestamp is only used to check freshness in browserTrack().
             displayTrack.updated=0
@@ -74,6 +91,11 @@ import ServiceManagement
             var image:NSImage?;if chosen.key != oldKey && ["Music","Spotify"].contains(chosen.source){image=try? nativeArtwork(chosen.source)}
             else if chosen.key != oldKey,let url=URL(string:chosen.artwork),url.scheme=="https" {image=NSImage(contentsOf:url)}
             Task{@MainActor in guard let self else{return};self.polling=false
+                guard self.source == source, self.automateBrowsers == useAutomation else {
+                    self.refreshAfterPoll = false
+                    self.tick()
+                    return
+                }
                 let changed=self.track.key != chosen.key
                 if self.track != chosen { self.track=chosen }
                 if changed || self.pendingPlaying == chosen.playing {
@@ -139,7 +161,11 @@ import ServiceManagement
 
     func command(_ action: String, _ position: Double = 0) {
         let track = self.track
-        guard !track.source.isEmpty else { return }
+        guard !track.source.isEmpty,
+              track.browserTab == nil || automateBrowsers,
+              track.canSkip != false || !["next", "previous"].contains(action)
+        else { return }
+        let automation = browserAutomation
         if ["previous", "toggle", "next"].contains(action) {
             feedbackTask?.cancel()
             feedbackAction = action
@@ -159,7 +185,8 @@ import ServiceManagement
         }
         queue.async { [weak self] in
             do {
-                if track.source == "Browser" { try commandBrowser(action, track, position) }
+                if let tab = track.browserTab { try automation.command(action, target: tab, position: position) }
+                else if track.source == "Browser" { try commandBrowser(action, track, position) }
                 else { try commandNative(track.source, action, position) }
                 if track.source != "Browser", action != "open" {
                     Task { @MainActor in

@@ -231,6 +231,7 @@ struct Widget:View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel(label)
+        .disabled(action != "toggle" && p.track.canSkip == false)
     }
     func time(_ seconds:Double)->String{String(format:"%d:%02d",max(0,Int(seconds))/60,max(0,Int(seconds))%60)}
 }
@@ -240,8 +241,8 @@ struct Preferences:View {
     @State private var browser=BrowserTarget.brave
     var body:some View{Form{
         Section("Reprodução"){
-            Picker("Origem",selection:$p.source){ForEach(["Automática","Music","Spotify","Navegador"],id:\.self){Text($0)}}
-            Text("Autorize Music e Spotify em Privacidade e Segurança → Automação. Navegadores usam a extensão opcional.").font(.caption).foregroundStyle(.secondary)
+            Picker("Origem",selection:$p.source){ForEach(["Automática","Music","Spotify","QuickTime Player","VLC","Navegador"],id:\.self){Text($0)}}
+            Text("Autorize os aplicativos em Privacidade e Segurança → Automação quando o macOS pedir.").font(.caption).foregroundStyle(.secondary)
         }
         Section("Aparência e posição"){
             Picker("Exibir em",selection:$p.presentation){ForEach(["Widget","Barra de menus","Ambos"],id:\.self){Text($0)}}
@@ -264,6 +265,8 @@ struct Preferences:View {
             Button("Associar arquivo .lrc à faixa atual…"){p.importLyrics()}
         }
         Section("Navegadores"){
+            Toggle("Controlar mídia sem extensão", isOn: $p.automateBrowsers)
+            Text("No navegador, ative Permitir JavaScript de Eventos Apple no menu de desenvolvimento. Autorize o MiniBar quando o macOS pedir.").font(.caption).foregroundStyle(.secondary)
             Text("Carregue a pasta BrowserExtension como extensão descompactada no Chrome, Edge ou Brave. Copie o ID da extensão abaixo; mantenha o .app na pasta definitiva.").font(.caption)
             Picker("Navegador",selection:$browser){ForEach(BrowserTarget.allCases){Text($0.rawValue).tag($0)}}
             TextField("ID da extensão",text:$extensionID)

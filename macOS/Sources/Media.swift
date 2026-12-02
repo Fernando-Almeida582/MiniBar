@@ -4,7 +4,9 @@ import CryptoKit
 
 struct Track:Equatable,Codable {
     var source="";var title="";var artist="";var album="";var duration:Double=0;var position:Double=0;var playing=false;var artwork="";var tabID:Int?;var updated:Double=0
-    var key:String{source+"|"+title+"|"+artist+"|"+album}
+    var browserTab: BrowserTab?
+    var canSkip: Bool?
+    var key:String{source+"|"+title+"|"+artist+"|"+album+"|"+(browserTab?.identity ?? "")}
     var localKey:String{SHA256.hash(data:Data((title+"|"+artist).utf8)).map{String(format:"%02x",$0)}.joined()}
 }
 struct LyricLine:Equatable {var time:Double;var text:String}
@@ -26,9 +28,30 @@ func appleScript(_ source:String)throws->NSAppleEventDescriptor {
     var error:NSDictionary?;guard let script=NSAppleScript(source:source)else{throw MediaError(message:"Script de mídia inválido.")}
     let result=script.executeAndReturnError(&error);if let error{throw MediaError(message:error[NSAppleScript.errorMessage] as? String ?? "Autorize o MiniBar em Privacidade e Segurança → Automação.")};return result
 }
-func appID(_ source:String)->String {source=="Spotify" ? "com.spotify.client":"com.apple.Music"}
+let nativeSources = ["Spotify", "Music", "QuickTime Player", "VLC"]
+
+func appID(_ source: String) -> String {
+    switch source {
+    case "Spotify": return "com.spotify.client"
+    case "QuickTime Player": return "com.apple.QuickTimePlayerX"
+    case "VLC": return "org.videolan.vlc"
+    default: return "com.apple.Music"
+    }
+}
 func nativeTrack(_ source:String)throws -> Track? {
     let id=appID(source);guard NSRunningApplication.runningApplications(withBundleIdentifier:id).count>0 else{return nil}
+    if source == "QuickTime Player" || source == "VLC" {
+        let query = source == "QuickTime Player"
+            ? "if not (exists front document) then return {}\n tell front document to return {name, duration, current time, playing}"
+            : "return {name of current item, duration of current item, current time, playing}"
+        let result = try appleScript("tell application id \"\(id)\"\n\(query)\nend tell")
+        guard result.numberOfItems == 4, let title = result.atIndex(1)?.stringValue, !title.isEmpty else { return nil }
+        return Track(source: source, title: title,
+                     duration: max(0, result.atIndex(2)?.doubleValue ?? 0),
+                     position: max(0, result.atIndex(3)?.doubleValue ?? 0),
+                     playing: result.atIndex(4)?.booleanValue ?? false,
+                     canSkip: source == "VLC")
+    }
     let script="""
     tell application id "\(id)"
       if player state is stopped then return {}
@@ -43,6 +66,23 @@ func nativeTrack(_ source:String)throws -> Track? {
 }
 func commandNative(_ source:String,_ command:String,_ position:Double=0)throws {
     let id=appID(source);guard !NSRunningApplication.runningApplications(withBundleIdentifier:id).isEmpty else{throw MediaError(message:"Abra \(source) para controlar a reprodução.")}
+    guard position.isFinite else { throw MediaError(message: "Posição inválida.") }
+    if source == "QuickTime Player" || source == "VLC" {
+        let action: String
+        switch (source, command) {
+        case (_, "open"): action = "activate"
+        case ("VLC", "toggle"): action = "play"
+        case ("VLC", "next"): action = "next"
+        case ("VLC", "previous"): action = "previous"
+        case ("VLC", "seek"): action = "set current time to \(Int(max(0, min(position, Double(Int32.max)))))"
+        case (_, "toggle"):
+            action = "tell front document\nif playing then\npause\nelse\nplay\nend if\nend tell"
+        case (_, "seek"): action = "set current time of front document to \(max(0, position))"
+        default: return
+        }
+        _ = try appleScript("tell application id \"\(id)\"\n\(action)\nend tell")
+        return
+    }
     let action:String
     switch command{case "toggle":action="playpause";case "next":action="next track";case "previous":action="previous track";case "seek":action="set player position to \(max(0,position))";case "open":action="activate";default:return}
     _ = try appleScript("tell application id \"\(id)\" to \(action)")

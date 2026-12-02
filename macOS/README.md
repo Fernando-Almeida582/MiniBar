@@ -30,6 +30,18 @@ No layout horizontal, a largura cresce conforme o título/verso e mantém a maio
 
 ## Extensão opcional para navegadores
 
+### Sem extensão
+
+1. No MiniBar, abra **Preferências → Navegadores** e ligue **Controlar mídia sem extensão**.
+2. No Safari, mostre os recursos para desenvolvedores e habilite **Permitir JavaScript de Eventos Apple**. No Chrome, procure a opção em **Visualizar → Desenvolvedor**. Em outros navegadores, a opção depende da versão e do menu disponível.
+3. Inicie um vídeo ou áudio e autorize o MiniBar quando o macOS pedir. Em **Origem**, escolha **Automática** ou **Navegador**.
+
+A integração consulta somente navegadores abertos. Há adaptadores para Safari, Safari Technology Preview, Chrome, Brave, Edge, Chromium, Arc, Vivaldi, Opera e Opera GX. A disponibilidade depende do dicionário de automação e da permissão de JavaScript de cada versão. Ela lê áudio e vídeo HTML na página principal, inclusive arquivos locais que o navegador consiga reproduzir, e oferece play, pause e ajuste de posição onde o player permitir. Capas e metadados adicionais dependem do site. Firefox, páginas sem automação e players incorporados em iframes ficam fora dessa opção.
+
+Para arquivos em aplicativos desktop, selecione **QuickTime Player**, **VLC** ou **Automática**. O MiniBar controla o que o aplicativo consegue abrir, como MP4 no QuickTime e MP4 ou MKV no VLC.
+
+### Com extensão
+
 1. Extraia `MiniBar-BrowserExtension.zip` em uma pasta definitiva. Os fontes estão em `macOS/BrowserExtension`.
 2. No Chrome, Edge ou Brave, abra a página de extensões, ative o modo de desenvolvedor e escolha **Carregar sem compactação** para essa pasta.
 3. Copie o ID da extensão (32 letras). Abra **MiniBar → Preferências → Navegadores**, selecione **Brave**, **Chrome**, **Edge** ou **Chromium**, informe o ID e clique em **Conectar extensão a este aplicativo**. A configuração escreve somente no navegador escolhido; falhas em outro navegador não bloqueiam a instalação.

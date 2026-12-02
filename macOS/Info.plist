@@ -23,7 +23,7 @@
 	<key>LSUIElement</key>
 	<true/>
 	<key>NSAppleEventsUsageDescription</key>
-	<string>O MiniBar precisa da sua autorização para exibir a faixa e controlar Music ou Spotify.</string>
+	<string>O MiniBar usa a automação para exibir e controlar a mídia nos aplicativos e navegadores que você autorizar.</string>
 	<key>NSBluetoothAlwaysUsageDescription</key>
 	<string>O MiniBar acompanha conexões Bluetooth para atualizar os dispositivos e suas baterias.</string>
 	<key>NSHighResolutionCapable</key>
