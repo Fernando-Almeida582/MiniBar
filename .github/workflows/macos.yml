@@ -1,0 +1,24 @@
+name: macOS Universal
+on:
+  push:
+    paths: ['macOS/**', '.github/workflows/macos.yml']
+  pull_request:
+    paths: ['macOS/**', '.github/workflows/macos.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build Intel and Apple Silicon
+        run: bash macOS/build.sh
+      - name: Self-test
+        run: '"macOS/dist/MiniBar.app/Contents/MacOS/MiniBar" --self-test
+      - name: Browser extension tests
+        run: node --test macOS/Tests/browser.test.cjs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MiniBar-macOS-universal
+          path: macOS/dist/*-macOS-universal.zip

@@ -1,0 +1,100 @@
+import SwiftUI
+import AppKit
+import ServiceManagement
+
+@MainActor final class Player:ObservableObject {
+    @Published var track=Track()
+    @Published var artwork:NSImage?
+    @Published var lines=[LyricLine]()
+    @Published var battery=[Battery]()
+    @Published var batteryStatus="Consultando dispositivos…"
+    @Published var error=""
+    @Published var source:String {didSet{defaults.set(source,forKey:"source");tick()}}
+    @Published var theme:String {didSet{defaults.set(theme,forKey:"theme")}}
+    @Published var layout:String {didSet{defaults.set(layout,forKey:"layout");onLayout?()}}
+    @Published var placement:String {didSet{defaults.set(placement,forKey:"placement");onLayout?()}}
+    @Published var multiple:Bool {didSet{defaults.set(multiple,forKey:"multiple");onLayout?()}}
+    @Published var behind:Bool {didSet{defaults.set(behind,forKey:"behind");onLayout?()}}
+    @Published var hideFullscreen:Bool {didSet{defaults.set(hideFullscreen,forKey:"hideFullscreen")}}
+    @Published var showBattery:Bool {didSet{defaults.set(showBattery,forKey:"showBattery")}}
+    @Published var showLyrics:Bool {didSet{defaults.set(showLyrics,forKey:"showLyrics");loadLyrics()}}
+    @Published var onlineLyrics:Bool {didSet{defaults.set(onlineLyrics,forKey:"onlineLyrics");loadLyrics()}}
+    @Published var loginEnabled=false
+    var expandedWidth:CGFloat=470
+    var onWidth:((CGFloat)->Void)?
+    let defaults=UserDefaults.standard
+    let queue=DispatchQueue(label:"br.com.fhcalmeida.minibar.media",qos:.utility)
+    var timer:Timer?;var polling=false;var ticks=0;var onLayout:(()->Void)?;var onVisibility:(()->Void)?
+    var lyricsTask:Task<Void,Never>?
+    init(){
+        source=defaults.string(forKey:"source") ?? "Automática";theme=defaults.string(forKey:"theme") ?? "Escuro";layout=defaults.string(forKey:"layout") ?? "Horizontal";placement=defaults.string(forKey:"placement") ?? "Flutuante"
+        multiple=defaults.bool(forKey:"multiple");behind=defaults.bool(forKey:"behind");hideFullscreen=defaults.object(forKey:"hideFullscreen") as? Bool ?? true;showBattery=defaults.object(forKey:"showBattery") as? Bool ?? true
+        showLyrics=defaults.bool(forKey:"showLyrics");onlineLyrics=defaults.bool(forKey:"onlineLyrics")
+        loginEnabled=SMAppService.mainApp.status == .enabled
+    }
+    func start(){tick();timer=Timer.scheduledTimer(withTimeInterval:1,repeats:true){[weak self]_ in Task{@MainActor in self?.tick()}}}
+    var lyric:String{lines.last(where:{$0.time<=track.position})?.text ?? ""}
+    var selectedTheme:Theme{Theme.all.first(where:{$0.name==theme}) ?? Theme.all[1]}
+    func tick(){
+        onVisibility?();guard !polling else{return};polling=true;ticks+=1
+        let source=self.source;let refreshBattery=showBattery && ticks%30==1;let oldKey=track.key
+        queue.async{[weak self] in
+            var candidates=[Track]();var errors=[String]()
+            for app in ["Spotify","Music"] where source=="Automática" || source==app {
+                do{if let t=try nativeTrack(app){candidates.append(t)}}catch{errors.append(error.localizedDescription)}
+            }
+            if (source=="Automática" || source=="Navegador"),let browser=browserTrack(){candidates.append(browser)}
+            let chosen=candidates.first(where:{$0.playing}) ?? candidates.first ?? Track()
+            var image:NSImage?;if chosen.key != oldKey && ["Music","Spotify"].contains(chosen.source){image=try? nativeArtwork(chosen.source)}
+            else if chosen.key != oldKey,let url=URL(string:chosen.artwork),url.scheme=="https" {image=NSImage(contentsOf:url)}
+            let result:Result<[Battery],Error>?=refreshBattery ? Result{try batteries()}:nil
+            Task{@MainActor in guard let self else{return};self.polling=false
+                let changed=self.track.key != chosen.key;self.track=chosen
+                if changed{self.artwork=image;self.loadLyrics()}
+                self.adaptWidth(reset:changed)
+                if let result{switch result{case .success(let b):self.battery=b;self.batteryStatus=b.isEmpty ? "Nenhum dispositivo com bateria exposta ao macOS":"";case .failure:self.battery=[];self.batteryStatus="Bateria indisponível"}}
+                if !errors.isEmpty && chosen.title.isEmpty{self.error=errors.joined(separator:"\n")}
+            }
+        }
+    }
+    func adaptWidth(reset:Bool){
+        let text=showLyrics && !lyric.isEmpty ? lyric:track.title
+        let measured=(text as NSString).size(withAttributes:[.font:NSFont.systemFont(ofSize:14,weight:.semibold)]).width
+        let width=max(reset ? 470:expandedWidth,min(1100,measured+235))
+        if width != expandedWidth{expandedWidth=width;onWidth?(width)}
+    }
+    func command(_ action:String,_ position:Double=0){
+        let track=self.track
+        queue.async{[weak self] in do{
+            if track.source=="Browser"{try commandBrowser(action,track,position)}
+            else if !track.source.isEmpty{try commandNative(track.source,action,position)}
+        }catch{Task{@MainActor in self?.error=error.localizedDescription}}}
+    }
+    func loadLyrics(){
+        lyricsTask?.cancel();lines=[];let t=track;guard showLyrics,!t.title.isEmpty else{return}
+        let local=support.appendingPathComponent("Letras/\(t.localKey).lrc")
+        if let text=try? String(contentsOf:local,encoding:.utf8){lines=parseLRC(text);return}
+        guard onlineLyrics else{return}
+        lyricsTask=Task{[weak self] in do{
+            var url=URLComponents(string:"https://lrclib.net/api/get")!
+            url.queryItems=[URLQueryItem(name:"track_name",value:t.title),URLQueryItem(name:"artist_name",value:t.artist)]
+            if !t.album.isEmpty{url.queryItems?.append(URLQueryItem(name:"album_name",value:t.album))}
+            if t.duration>0{url.queryItems?.append(URLQueryItem(name:"duration",value:String(Int(t.duration.rounded()))))}
+            var request=URLRequest(url:url.url!);request.timeoutInterval=7;request.setValue("MiniBar-macOS/0.1.0 (+https://github.com/Fernando-Almeida582/MiniBar)",forHTTPHeaderField:"User-Agent")
+            let (data,response)=try await URLSession.shared.data(for:request)
+            guard !Task.isCancelled,(response as? HTTPURLResponse)?.statusCode==200,data.count<=1024*1024,self?.track.key==t.key else{return}
+            let object=try JSONSerialization.jsonObject(with:data) as? [String:Any]
+            if let lrc=object?["syncedLyrics"] as? String{self?.lines=parseLRC(lrc)}
+        }catch{/* Keep track title when lyrics are unavailable. */}}
+    }
+    func importLyrics(){
+        guard !track.title.isEmpty else{error="Reproduza uma faixa antes de associar a letra.";return}
+        let panel=NSOpenPanel();panel.allowedContentTypes=[.plainText];panel.allowsOtherFileTypes=true;panel.message="Selecione a letra sincronizada .lrc desta faixa."
+        guard panel.runModal() == .OK,let url=panel.url else{return}
+        do{let text=try String(contentsOf:url,encoding:.utf8);guard !parseLRC(text).isEmpty else{throw MediaError(message:"O arquivo não contém marcações LRC válidas.")}
+            let dir=support.appendingPathComponent("Letras");try FileManager.default.createDirectory(at:dir,withIntermediateDirectories:true)
+            try text.write(to:dir.appendingPathComponent("\(track.localKey).lrc"),atomically:true,encoding:.utf8);showLyrics=true;loadLyrics()
+        }catch{self.error=error.localizedDescription}
+    }
+    func setLogin(_ enabled:Bool){do{if enabled{try SMAppService.mainApp.register()}else{try SMAppService.mainApp.unregister()};loginEnabled=SMAppService.mainApp.status == .enabled;if enabled && !loginEnabled{error="Autorize o MiniBar em Ajustes do Sistema → Geral → Itens de Início."}}catch{self.error=error.localizedDescription}}
+}

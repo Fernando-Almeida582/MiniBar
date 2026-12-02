@@ -4,3 +4,8 @@ obj/
 *.user
 *.suo
 publicacao/
+
+# macOS build products
+macOS/build/
+macOS/dist/
+.DS_Store

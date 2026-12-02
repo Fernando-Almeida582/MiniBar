@@ -97,3 +97,8 @@ O layout principal fica em `PlayerWindow.xaml`. Os ícones de aplicativo e bande
 A versão 1.5.3 foi compilada em Release. Passaram 37 verificações locais de identidade e recursos, migração de preferências, geometria de tela cheia e ordem Z com janelas nativas de teste, incluindo reposicionamento de popups sem tomar o foco.
 
 Essas verificações não equivalem a testar todos os jogos, sistemas de anti-cheat, navegadores ou configurações de monitores. Tela cheia exclusiva e os diferentes drivers Bluetooth/HID ainda dependem de validação em uso. O aviso de conexão reflete as leituras de bateria reconhecidas pelo aplicativo.
+
+
+## Prévia para macOS (Intel e Apple Silicon)
+
+A implementação nativa universal para macOS 14 ou superior está em [`macOS/`](macOS/README.md). Consulte o guia para compilar, instalar e conhecer os recursos e limitações da prévia. Esta edição ainda precisa de validação real e não substitui as releases estáveis para Windows.

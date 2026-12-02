@@ -1,0 +1,64 @@
+# MiniBar para macOS — prévia 0.1.0
+
+Widget nativo SwiftUI/AppKit, com um pacote universal `arm64` (chips M) + `x86_64` (Intel), para **macOS 14 Sonoma ou superior**. A implementação busca os recursos da edição Windows; as integrações e o comportamento ainda precisam de validação real. **Esta prévia não deve ser tratada como uma versão estável com paridade total.**
+
+## Instalar e abrir
+
+Extraia `MiniBar-macOS-universal.zip`, mova **MiniBar.app** para Aplicativos e abra. A assinatura local é ad hoc, sem certificado Developer ID nem notarização. Se o sistema bloquear, use **Privacidade e Segurança → Abrir Mesmo Assim**, sem desativar o Gatekeeper.
+
+O ícone de onda fica na barra de menus e oferece reprodução, preferências e saída. O menu de contexto do widget também abre as preferências. Autorize Music e Spotify em **Privacidade e Segurança → Automação** quando solicitado. O MiniBar não abre esses aplicativos automaticamente durante a consulta.
+
+## Recursos e equivalência com Windows
+
+| Recurso | Implementação macOS e limite |
+| --- | --- |
+| Faixa, artista, álbum, capa | Music e Spotify por Apple Events; navegadores pela extensão opcional. Capa depende do que a origem fornece. |
+| Anterior, reproduzir/pausar, próxima | Comandos nativos no Music e Spotify. Extensão usa os handlers Media Session da página; há fallback para botões do YouTube/Spotify Web. Sites sem esses handlers/botões não oferecem anterior/próxima. |
+| Progresso e seleção de minutagem | Slider com posição/duração. Seek depende de mídia finita e do suporte da origem; transmissões ao vivo podem não permitir. |
+| Abrir a origem | Ativa Music/Spotify ou a aba correspondente no navegador conectado. |
+| Letras sincronizadas no título | LRC local prioritário, múltiplas marcas e offset. Consulta LRCLIB opcional, desligada por padrão. Sem letra válida, mantém o título. |
+| 11 temas | Mesmas opções nominais e paleta de origem. Adaptativo calcula a cor a partir da capa; aparência nativa difere do WPF. |
+| Fixo à esquerda/direita | Janela posicionada nos cantos inferiores da área útil do monitor, respeitando o espaço reservado ao Dock. Não é uma integração dentro do Dock. |
+| Flutuante horizontal/vertical | Arraste pelo fundo; posição salva por índice de monitor. |
+| Múltiplos monitores | Uma janela por monitor; estado e consultas compartilhados. |
+| Ocultar em tela cheia | Estimativa pelas dimensões das janelas, no modo fixo; precisa de validação em jogos/Spaces/monitores distintos. |
+| Ficar atrás das janelas | Nível de janela normal. Outras janelas podem cobrir o widget; recupere pelo menu. |
+| Bateria Bluetooth/USB/2,4 GHz | Consulta somente leitura das propriedades de bateria expostas em IOHIDDevice no I/O Registry, a cada 30 s. Não cobre protocolos proprietários nem garante AirPods ou todos os aparelhos Bluetooth. Ausência de leitura não significa ausência de dispositivos conectados. |
+| Iniciar com o sistema | ServiceManagement, habilitado explicitamente pelo usuário. Requer autorização do macOS; coloque o app na pasta definitiva primeiro. |
+
+No layout horizontal, a largura cresce conforme o título/verso e mantém a maior largura durante a faixa, limitada à área útil do monitor e a 1.100 pontos. O alinhamento e a distribuição de espaço diferem da barra de tarefas do Windows. Letras e preferências do Windows não são importadas automaticamente.
+
+## Extensão opcional para navegadores
+
+1. Extraia `MiniBar-BrowserExtension.zip` em uma pasta definitiva. Os fontes estão em `macOS/BrowserExtension`.
+2. No Chrome, Edge ou Brave, abra a página de extensões, ative o modo de desenvolvedor e escolha **Carregar sem compactação** para essa pasta.
+3. Copie o ID da extensão (32 letras). Abra **MiniBar → Preferências → Navegadores**, informe o ID e clique em **Conectar extensão a este aplicativo**.
+4. Recarregue a extensão e as abas com mídia. Escolha **Automática** ou **Navegador** como origem.
+
+A extensão solicita acesso a páginas e abas para ler elementos `audio`/`video`, metadados da mídia e identificar/ativar a aba. Não lê histórico, perfis, credenciais ou cookies. Opera somente nas páginas onde o navegador permite scripts; páginas internas, players sem elementos HTML de mídia e algumas proteções de conteúdo não são compatíveis. A integração ainda não foi publicada em loja nem testada ponta a ponta em navegadores reais. Safari e Firefox não estão incluídos nesta prévia.
+
+A conexão instala um launcher e manifests Native Messaging **somente para a conta atual** em `~/Library/Application Support`. O launcher aponta para a posição atual do `.app`; se mover o aplicativo, conecte novamente. O host troca JSON com o aplicativo pela pasta `MiniBar`, sem servidor de rede local. Cada navegador mantém apenas a sessão de mídia mais recente; disputa entre várias abas e vários navegadores simultâneos ainda precisa de melhoria.
+
+Para remover a integração, apague a extensão no navegador e os arquivos `br.com.fhcalmeida.minibar.json` em `Google/Chrome/NativeMessagingHosts`, `Microsoft Edge/NativeMessagingHosts`, `BraveSoftware/Brave-Browser/NativeMessagingHosts` e `Chromium/NativeMessagingHosts`, dentro de `~/Library/Application Support`.
+
+## Dados e privacidade
+
+Preferências no domínio `br.com.fhcalmeida.minibar`; letras em `~/Library/Application Support/MiniBar/Letras`. A ponte de navegador guarda o último título/artista/posição em `browser.json` nessa pasta até uma nova atualização. Não há telemetria nem captura de áudio/tela.
+
+A busca opcional de letras envia título, artista, álbum e duração ao LRCLIB por HTTPS. Capa remota usa a URL HTTPS fornecida pela origem. **Associar arquivo .lrc** salva uma cópia local para a faixa atual. O nome do arquivo é um hash do título/artista.
+
+## Compilar e testar
+
+Requer Xcode e Command Line Tools; não depende de .NET nem de pacotes de terceiros:
+
+```sh
+bash macOS/build.sh
+"macOS/dist/MiniBar.app/Contents/MacOS/MiniBar" --self-test
+node --test macOS/Tests/browser.test.cjs
+```
+
+O script compila as duas arquiteturas e gera os ZIPs em `macOS/dist`. `SIGN_IDENTITY` aceita uma identidade de assinatura no Keychain; a notarização exige uma etapa separada e credenciais do proprietário.
+
+Os testes verificam LRC, os 11 temas, codificação de mensagens e, com objetos simulados, coleta de metadados, controles HTML, handlers Media Session e roteamento de comandos a abas/frames. Não substituem testes reais de Apple Events, capa, LRCLIB, bateria, extensão, login automático ou comportamento das janelas. Ainda faltam validação visual, Mac Intel físico e macOS mínimo.
+
+Referência: [permissão de automação da Apple](https://developer.apple.com/documentation/bundleresources/information-property-list/nsappleeventsusagedescription).
