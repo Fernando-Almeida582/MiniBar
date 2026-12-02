@@ -166,7 +166,29 @@ struct Widget:View {
         }.padding(p.compact ? 10:14).frame(maxWidth:.infinity,maxHeight:.infinity)
         .foregroundStyle(rgb(theme.fg)).background(p.theme=="Adaptativo" ? p.adaptiveColor:rgb(theme.bg).opacity(p.theme=="Padrão (transparente)" ? 0.55:0.96),in:RoundedRectangle(cornerRadius:16))
         .overlay{RoundedRectangle(cornerRadius:16).strokeBorder(rgb(theme.accent).opacity(0.25))}
-        .contextMenu{Button("Abrir origem"){p.command("open")};Button(p.compact ? "Tamanho padrão":"Tamanho compacto"){p.compact.toggle()};Button("Somente na barra de menus"){p.presentation="Barra de menus"};Button("Preferências…"){(NSApp.delegate as? AppDelegate)?.preferences()};Divider();Button("Sair"){NSApp.terminate(nil)}}
+        .contextMenu {
+            Button("Abrir origem") { p.command("open") }
+            Button(p.compact ? "Tamanho padrão" : "Tamanho compacto") { p.compact.toggle() }
+            Menu("Layout") {
+                Picker("Layout", selection: $p.layout) {
+                    Text("Horizontal").tag("Horizontal")
+                    Text("Vertical").tag("Vertical")
+                }
+                .pickerStyle(.inline)
+            }
+            Menu("Posição") {
+                Picker("Posição", selection: $p.placement) {
+                    Text("Flutuante").tag("Flutuante")
+                    Text("Fixo à esquerda").tag("Fixo à esquerda")
+                    Text("Fixo à direita").tag("Fixo à direita")
+                }
+                .pickerStyle(.inline)
+            }
+            Button("Somente na barra de menus") { p.presentation = "Barra de menus" }
+            Button("Preferências…") { (NSApp.delegate as? AppDelegate)?.preferences() }
+            Divider()
+            Button("Sair") { NSApp.terminate(nil) }
+        }
     }
     var batterySummary:some View {
         DeviceBatteryGrid(devices:p.battery,status:p.batteryStatus)
