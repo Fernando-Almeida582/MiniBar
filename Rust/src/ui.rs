@@ -30,6 +30,7 @@ const SIZE_TOGGLE: i32 = 6;
 const DRAG_GRIP: i32 = 7;
 const INLINE_SEEK: i32 = 8;
 const INLINE_SEEK_HEIGHT: f64 = 43.;
+const TIMELINE_BLUE: u32 = 0xFF7AB1E8;
 const BATTERY_HIT_START: i32 = 20;
 const SEEK_WIDTH: i32 = 324;
 const SEEK_HEIGHT: i32 = 64;
@@ -1545,22 +1546,30 @@ impl App {
         let value = value.clamp(0, duration);
         let thumb = area.left + (area.width() as f64 * value as f64 / duration as f64).round() as i32;
         let track = theme::mix(t.surface, t.text, 0.24);
-        c.round(rail, track, track, rail_height);
+        c.smooth_pill(rail, track);
         if thumb > area.left {
-            c.round(Rect { right: thumb, ..rail }, t.accent, t.accent, rail_height);
+            c.smooth_pill(Rect { right: thumb, ..rail }, TIMELINE_BLUE);
         }
         let radius = unit(if dragging { 8. } else { 6. }, scale);
-        c.round(
-            Rect {
-                left: thumb - radius,
-                right: thumb + radius,
-                top: center - radius,
-                bottom: center + radius,
-            },
-            t.text,
-            if dragging { t.accent } else { t.border },
-            radius * 2,
-        );
+        let marker = Rect {
+            left: thumb - radius,
+            right: thumb + radius,
+            top: center - radius,
+            bottom: center + radius,
+        };
+        c.smooth_pill(marker, if dragging { TIMELINE_BLUE } else { t.text });
+        if dragging {
+            let inset = unit(2., scale);
+            c.smooth_pill(
+                Rect {
+                    left: marker.left + inset,
+                    right: marker.right - inset,
+                    top: marker.top + inset,
+                    bottom: marker.bottom - inset,
+                },
+                t.text,
+            );
+        }
         let top = area.top + unit(if inline { 22. } else { 8. }, scale);
         let label = Rect { top, bottom: top + unit(20., scale), ..area };
         c.text(label, &crate::model::time(value), 11., t.text, true, false, false);
