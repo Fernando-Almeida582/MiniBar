@@ -30,5 +30,7 @@
     } catch(error) {reply({ok:false,error:String(error)});}
   });
   setInterval(update, 1000);
-  document.addEventListener('play', update, true);
+  for (const event of ['play', 'pause', 'seeked', 'loadedmetadata']) {
+    document.addEventListener(event, update, true);
+  }
 })();

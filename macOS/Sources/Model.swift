@@ -36,6 +36,9 @@ import ServiceManagement
     var onWidth:((CGFloat)->Void)?
     let defaults:UserDefaults
     let queue=DispatchQueue(label:"br.com.fhcalmeida.minibar.media",qos:.utility)
+    private let commandQueue = DispatchQueue(label: "br.com.fhcalmeida.minibar.commands", qos: .userInitiated)
+    private let artworkQueue = DispatchQueue(label: "br.com.fhcalmeida.minibar.artwork", qos: .utility)
+    private var browserToRefresh: String?
     let batteryQueue=DispatchQueue(label:"br.com.fhcalmeida.minibar.battery",qos:.utility)
     @Published var pollingBattery=false
     let detailsQueue=DispatchQueue(label:"br.com.fhcalmeida.minibar.battery-details",qos:.background)
@@ -60,7 +63,12 @@ import ServiceManagement
     func start(){
         let observer=DeviceObserver();observer.onChange={[weak self] in self?.refreshBatteries(forceDetails:true)};observer.start();deviceObserver=observer
         refreshBatteries(forceDetails:true);tick()
-        timer=Timer.scheduledTimer(withTimeInterval:1,repeats:true){[weak self]_ in Task{@MainActor in self?.tick()}}
+        let mediaTimer = Timer(timeInterval: 0.5, repeats: true) { [weak self] _ in
+            Task { @MainActor in self?.tick() }
+        }
+        mediaTimer.tolerance = 0.05
+        RunLoop.main.add(mediaTimer, forMode: .common)
+        timer = mediaTimer
         batteryTimer=Timer.scheduledTimer(withTimeInterval:3,repeats:true){[weak self]_ in Task{@MainActor in self?.refreshBatteries()}}
     }
     func stop(){timer?.invalidate();batteryTimer?.invalidate();deviceObserver?.stop();deviceObserver=nil}
@@ -68,7 +76,9 @@ import ServiceManagement
     var selectedTheme:Theme{Theme.all.first(where:{$0.name==theme}) ?? Theme.all[1]}
     func tick(){
         onVisibility?();guard !polling else{return};polling=true;ticks+=1
-        let source=self.source;let oldKey=track.key
+        let source = self.source
+        let browserToRefresh = self.browserToRefresh
+        self.browserToRefresh = nil
         let useAutomation = automateBrowsers
         let automation = browserAutomation
         queue.async{[weak self] in
@@ -79,7 +89,7 @@ import ServiceManagement
             if source == "Automática" || source == "Navegador" {
                 if let browser = browserTrack() { candidates.append(browser) }
                 if useAutomation {
-                    let (tracks, browserErrors) = automation.poll()
+                    let (tracks, browserErrors) = automation.poll(refreshing: browserToRefresh)
                     candidates.append(contentsOf: tracks)
                     errors.append(contentsOf: browserErrors)
                 }
@@ -88,8 +98,6 @@ import ServiceManagement
             // The browser timestamp is only used to check freshness in browserTrack().
             displayTrack.updated=0
             let chosen=displayTrack
-            var image:NSImage?;if chosen.key != oldKey && ["Music","Spotify"].contains(chosen.source){image=try? nativeArtwork(chosen.source)}
-            else if chosen.key != oldKey,let url=URL(string:chosen.artwork),url.scheme=="https" {image=NSImage(contentsOf:url)}
             Task{@MainActor in guard let self else{return};self.polling=false
                 guard self.source == source, self.automateBrowsers == useAutomation else {
                     self.refreshAfterPoll = false
@@ -102,7 +110,7 @@ import ServiceManagement
                     self.playbackTask?.cancel()
                     self.pendingPlaying = nil
                 }
-                if changed{self.artwork=image;self.loadLyrics()}
+                if changed{self.refreshArtwork(chosen);self.loadLyrics()}
                 self.adaptWidth(reset:changed)
                 if self.refreshAfterPoll {
                     self.refreshAfterPoll = false
@@ -115,6 +123,35 @@ import ServiceManagement
             }
         }
     }
+    private func refreshArtwork(_ track: Track) {
+        artwork = nil
+        let key = track.key
+        artworkTask?.cancel()
+        artworkTask = Task { [weak self] in
+            guard let self else { return }
+            let image: NSImage?
+            if ["Music", "Spotify"].contains(track.source) {
+                image = await withCheckedContinuation { continuation in
+                    self.artworkQueue.async {
+                        continuation.resume(returning: try? nativeArtwork(track.source))
+                    }
+                }
+            } else if let url = URL(string: track.artwork), url.scheme == "https" {
+                let request = URLRequest(url: url, timeoutInterval: 5)
+                if let (data, response) = try? await URLSession.shared.data(for: request),
+                   (response as? HTTPURLResponse)?.statusCode == 200, data.count <= 8_000_000 {
+                    image = NSImage(data: data)
+                } else {
+                    image = nil
+                }
+            } else {
+                image = nil
+            }
+            guard !Task.isCancelled, self.track.key == key else { return }
+            self.artwork = image
+        }
+    }
+
     func refreshBatteries(forceDetails:Bool=false){
         guard showBattery else{return}
         if forceDetails || Date().timeIntervalSince(lastDetails)>=30{refreshBatteryDetails()}
@@ -155,6 +192,7 @@ import ServiceManagement
     @Published private(set) var feedbackAction: String?
     @Published private var pendingPlaying: Bool?
     private var feedbackTask: Task<Void, Never>?
+    private var artworkTask: Task<Void, Never>?
     private var playbackTask: Task<Void, Never>?
     private var refreshAfterPoll = false
     var displayPlaying: Bool { pendingPlaying ?? track.playing }
@@ -165,7 +203,6 @@ import ServiceManagement
               track.browserTab == nil || automateBrowsers,
               track.canSkip != false || !["next", "previous"].contains(action)
         else { return }
-        let automation = browserAutomation
         if ["previous", "toggle", "next"].contains(action) {
             feedbackTask?.cancel()
             feedbackAction = action
@@ -183,14 +220,15 @@ import ServiceManagement
                 if !Task.isCancelled { self?.pendingPlaying = nil }
             }
         }
-        queue.async { [weak self] in
+        commandQueue.async { [weak self] in
             do {
-                if let tab = track.browserTab { try automation.command(action, target: tab, position: position) }
+                if let tab = track.browserTab { try BrowserAutomation.command(action, target: tab, position: position) }
                 else if track.source == "Browser" { try commandBrowser(action, track, position) }
                 else { try commandNative(track.source, action, position) }
                 if track.source != "Browser", action != "open" {
                     Task { @MainActor in
                         guard let self else { return }
+                        self.browserToRefresh = track.browserTab?.browser ?? self.browserToRefresh
                         if self.polling { self.refreshAfterPoll = true }
                         else { self.tick() }
                     }

@@ -43,10 +43,33 @@ struct ScriptableBrowser {
         return safari ? "do JavaScript \(code) in \(tab)" : "execute \(tab) javascript \(code)"
     }
 
-    func scanScript() -> String {
-        """
+    func scanScript(preferred: BrowserTab? = nil, preferPaused: Bool = false) -> String {
+        let quickCheck: String
+        if let preferred {
+            quickCheck = """
+                if \(preferred.window) ≤ count windows then
+                    set preferredWindow to window \(preferred.window)
+                    if \(preferred.tab) ≤ count tabs of preferredWindow then
+                        set page to tab \(preferred.tab) of preferredWindow
+                        set address to URL of page
+                        if address is not missing value then
+                            if address starts with "https:" or address starts with "http:" or address starts with "file:" then
+                                set info to \(evaluate(pageMediaScript, in: "page"))
+                                if info is not missing value and (info starts with "1" or (\(preferPaused) and info starts with "0")) then
+                                    return {{\(preferred.window), \(preferred.tab), info}}
+                                end if
+                            end if
+                        end if
+                    end if
+                end if
+                """
+        } else {
+            quickCheck = ""
+        }
+        return """
         with timeout of 3 seconds
             tell application id "\(id)"
+                \(quickCheck)
                 set found to {}
                 set inspected to 0
                 repeat with w from 1 to count windows
@@ -61,6 +84,7 @@ struct ScriptableBrowser {
                                 set info to \(evaluate(pageMediaScript, in: "page"))
                                 if info is not missing value and info is not "" then
                                     set end of found to {w, t, info}
+                                    if info starts with "1" then return found
                                 end if
                             end if
                         end if
@@ -112,14 +136,14 @@ struct ScriptableBrowser {
         """
     }
 
-    func tracks() throws -> [Track] {
-        let result = try appleScript(scanScript())
+    func tracks(preferred: BrowserTab?, preferPaused: Bool) throws -> [Track] {
+        let result = try appleScript(scanScript(preferred: preferred, preferPaused: preferPaused))
         guard result.numberOfItems > 0 else { return [] }
         return (1...result.numberOfItems).compactMap { index in
             guard let entry = result.atIndex(index),
                   let w = entry.atIndex(1), let t = entry.atIndex(2),
                   let json = entry.atIndex(3)?.stringValue, json.utf8.count < 32_768,
-                  let media = try? JSONDecoder().decode(PageMedia.self, from: Data(json.utf8))
+                  let media = try? JSONDecoder().decode(PageMedia.self, from: Data(json.dropFirst().utf8))
             else { return nil }
             var track = Track(source: name, title: media.title, artist: media.artist,
                               album: media.album, duration: media.duration,
@@ -151,7 +175,7 @@ private let pageMediaScript = """
     if (location.protocol === 'file:') {
         try { fileName = decodeURIComponent(location.pathname.split('/').pop()); } catch (_) {}
     }
-    return JSON.stringify({
+    return (active(media) ? "1" : "0") + JSON.stringify({
         identity: mediaIdentity(media),
         title: (metadata?.title || document.title || fileName || 'Mídia').slice(0, 400),
         artist: (metadata?.artist || '').slice(0, 400),
@@ -177,7 +201,7 @@ final class BrowserAutomation: @unchecked Sendable {
     private var nextScan: [String: Date] = [:]
     private var failures: [String: String] = [:]
 
-    func poll() -> ([Track], [String]) {
+    func poll(refreshing browserID: String?) -> ([Track], [String]) {
         let running = ScriptableBrowser.all.filter {
             !NSRunningApplication.runningApplications(withBundleIdentifier: $0.id).isEmpty
         }
@@ -185,11 +209,20 @@ final class BrowserAutomation: @unchecked Sendable {
         cache = cache.filter { ids.contains($0.key) }
         nextScan = nextScan.filter { ids.contains($0.key) }
         failures = failures.filter { ids.contains($0.key) }
-        if let browser = running.first(where: { nextScan[$0.id, default: .distantPast] <= Date() }) {
+        let now = Date()
+        let browserToScan = running.first(where: { $0.id == browserID }) ?? running
+            .filter { nextScan[$0.id, default: .distantPast] <= now }
+            .min { nextScan[$0.id, default: .distantPast] < nextScan[$1.id, default: .distantPast] }
+        if let browser = browserToScan {
             do {
-                cache[browser.id] = try browser.tracks()
+                let refreshing = browser.id == browserID
+                let cached = cache[browser.id] ?? []
+                let preferred = (cached.first(where: { $0.playing }) ?? (refreshing ? cached.first : nil))?.browserTab
+                let tracks = try browser.tracks(preferred: preferred, preferPaused: refreshing)
+                cache[browser.id] = tracks
                 failures[browser.id] = nil
-                nextScan[browser.id] = Date().addingTimeInterval(Double(max(2, running.count)))
+                let interval = tracks.contains(where: { $0.playing }) ? 0.5 : 1.0
+                nextScan[browser.id] = Date().addingTimeInterval(interval)
             } catch {
                 cache[browser.id] = nil
                 failures[browser.id] = "\(browser.name): \(error.localizedDescription)"
@@ -199,12 +232,11 @@ final class BrowserAutomation: @unchecked Sendable {
         return (running.flatMap { cache[$0.id] ?? [] }, running.compactMap { failures[$0.id] })
     }
 
-    func command(_ action: String, target: BrowserTab, position: Double) throws {
+    static func command(_ action: String, target: BrowserTab, position: Double) throws {
         guard let browser = ScriptableBrowser.all.first(where: { $0.id == target.browser }),
               !NSRunningApplication.runningApplications(withBundleIdentifier: browser.id).isEmpty
         else { throw MediaError(message: "O navegador foi fechado.") }
         let result = try appleScript(browser.commandScript(action, at: target, position: position))
-        nextScan[browser.id] = .distantPast
         guard result.stringValue == "ok" else { throw MediaError(message: "A aba de mídia mudou.") }
     }
 }
