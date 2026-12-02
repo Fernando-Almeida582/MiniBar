@@ -28,6 +28,7 @@ use windows::{
 const TRAY: u32 = WM_APP + 1;
 const SIZE_TOGGLE: i32 = 6;
 const DRAG_GRIP: i32 = 7;
+const BATTERY_HIT_START: i32 = 20;
 const SEEK_WIDTH: i32 = 324;
 const SEEK_HEIGHT: i32 = 64;
 thread_local! {static APP:RefCell<Option<Rc<RefCell<App>>>>=const{RefCell::new(None)};}
@@ -54,6 +55,26 @@ struct View {
     hover_since: Instant,
     visible: bool,
 }
+impl View {
+    fn battery_cell(&self, index: usize, count: usize, portrait: bool) -> Rect {
+        let area = self.boxes.battery;
+        if portrait {
+            Rect {
+                top: area.top + unit(index as f64 * 38., self.scale),
+                bottom: area.top + unit((index + 1) as f64 * 38., self.scale),
+                ..area
+            }
+        } else {
+            let edge = |i| area.left + area.width() * i as i32 / count as i32;
+            Rect {
+                left: edge(index),
+                right: edge(index + 1),
+                ..area
+            }
+        }
+    }
+}
+
 struct Press {
     hwnd: HWND,
     hit: i32,
@@ -1036,20 +1057,7 @@ impl App {
                         let portrait = config.floating && config.vertical;
                         let n = self.state.batteries.len().min(4);
                         for (i, battery) in self.state.batteries.iter().take(4).enumerate() {
-                            let rect = if portrait {
-                                Rect {
-                                    top: b.battery.top + unit(i as f64 * 38., v.scale),
-                                    bottom: b.battery.top + unit((i + 1) as f64 * 38., v.scale),
-                                    ..b.battery
-                                }
-                            } else {
-                                let step = b.battery.width() / n as i32;
-                                Rect {
-                                    left: b.battery.left + step * i as i32,
-                                    right: b.battery.left + step * (i + 1) as i32,
-                                    ..b.battery
-                                }
-                            };
+                            let rect = v.battery_cell(i, n, portrait);
                             let mid = rect.top + unit(16., v.scale);
                             c.text(
                                 Rect {
@@ -1113,7 +1121,11 @@ impl App {
             }
         }
         if c.battery_visible && v.boxes.battery.contains(x, y) {
-            return 5;
+            let count = self.state.batteries.len().min(4);
+            let portrait = c.floating && c.vertical;
+            return (0..count)
+                .find(|&i| v.battery_cell(i, count, portrait).contains(x, y))
+                .map_or(5, |i| BATTERY_HIT_START + i as i32);
         }
         0
     }
@@ -1181,7 +1193,7 @@ impl App {
             }
         }
     }
-    fn show_overlay(&mut self, index: usize, kind: OverlayKind) {
+    fn show_overlay(&mut self, index: usize, kind: OverlayKind, anchor: Option<Rect>) {
         unsafe {
             let v = &self.views[index];
             let scale = v.scale;
@@ -1191,12 +1203,19 @@ impl App {
                     unit(f64::from(SEEK_HEIGHT), scale),
                 )
             } else if let OverlayKind::Text(text) = &kind {
-                (paint::tooltip_line_width(text, scale), unit(34., scale))
+                (
+                    (paint::measure_plain(text, 12., scale) + unit(24., scale))
+                        .min(v.display.bounds.width()),
+                    unit(34., scale),
+                )
             } else {
                 return;
             };
             let owner = window_rect(v.hwnd);
-            let x = (owner.left + v.boxes.media.left).clamp(
+            let anchor_x = anchor.map_or(v.boxes.media.left, |rect| {
+                rect.left + (rect.width() - width) / 2
+            });
+            let x = (owner.left + anchor_x).clamp(
                 v.display.bounds.left,
                 (v.display.bounds.right - width).max(v.display.bounds.left),
             );
@@ -1276,7 +1295,7 @@ impl App {
         unsafe {
             let _ = GetCursorPos(&mut cursor);
         }
-        let over_popup = if self.overlay.kind != OverlayKind::None {
+        let over_popup = if self.overlay.kind == OverlayKind::Seek {
             let r = window_rect(self.overlay.hwnd);
             cursor.x >= r.left && cursor.x < r.right && cursor.y >= r.top && cursor.y < r.bottom
         } else {
@@ -1344,43 +1363,49 @@ impl App {
             let box_ = window_rect(v.hwnd);
             let hit = self.hit(i, cursor.x - box_.left, cursor.y - box_.top);
             if self.expanded && hit == 4 && self.state.media.seek && self.press.is_none() {
-                self.show_overlay(i, OverlayKind::Seek);
+                self.show_overlay(i, OverlayKind::Seek, None);
                 return;
             }
             if self.views[i].hover_since.elapsed() > Duration::from_millis(400) {
-                let text = match hit {
-                    1 => Some("Anterior".into()),
-                    2 => Some(
-                        if self.state.media.playing {
-                            "Pausar"
+                let boxes = &v.boxes;
+                let tooltip = match hit {
+                    1 => Some(("Anterior".into(), boxes.previous)),
+                    2 => Some((
+                        if self.state.media.playing { "Pausar" } else { "Reproduzir" }.into(),
+                        boxes.play,
+                    )),
+                    3 => Some(("Próxima".into(), boxes.next)),
+                    DRAG_GRIP => Some(("Arraste para mover o MiniBar".into(), boxes.drag_grip)),
+                    SIZE_TOGGLE => Some((
+                        if self.expanded { "Recolher controles" } else { "Expandir controles" }.into(),
+                        boxes.size_toggle,
+                    )),
+                    5 => Some((
+                        if self.state.battery_error {
+                            "Não foi possível consultar a bateria dos dispositivos."
                         } else {
-                            "Reproduzir"
+                            "Nenhum dispositivo Bluetooth ou USB compatível com leitura de bateria foi detectado."
                         }
                         .into(),
-                    ),
-                    3 => Some("Próxima".into()),
-                    DRAG_GRIP => Some("Arraste para mover o MiniBar".into()),
-                    SIZE_TOGGLE => Some(if self.expanded {
-                        "Recolher controles".into()
-                    } else {
-                        "Expandir controles".into()
-                    }),
-                    5 => Some(if self.state.battery_error {
-                        "Não foi possível consultar a bateria dos dispositivos.".into()
-                    } else if self.state.batteries.is_empty() {
-                        "Nenhum dispositivo Bluetooth ou USB compatível com leitura de bateria foi detectado.".into()
-                    } else {
-                        self.state
-                            .batteries
-                            .iter()
-                            .map(|b| format!("{} · {}", b.name, b.label()))
-                            .collect::<Vec<_>>()
-                            .join("   |   ")
-                    }),
+                        boxes.battery,
+                    )),
+                    id if id >= BATTERY_HIT_START => {
+                        let device = (id - BATTERY_HIT_START) as usize;
+                        let config = self.cfg();
+                        let count = self.state.batteries.len().min(4);
+                        self.state.batteries.get(device).map(|battery| {
+                            let level = battery.percent.map_or_else(
+                                || "Bateria indisponível".to_owned(),
+                                |percent| format!("{percent}%"),
+                            );
+                            let cell = v.battery_cell(device, count, config.floating && config.vertical);
+                            (format!("{} · {level}", battery.name), cell)
+                        })
+                    }
                     _ => None,
                 };
-                if let Some(text) = text {
-                    self.show_overlay(i, OverlayKind::Text(text));
+                if let Some((text, anchor)) = tooltip {
+                    self.show_overlay(i, OverlayKind::Text(text), Some(anchor));
                     return;
                 }
             }

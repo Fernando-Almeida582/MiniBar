@@ -495,6 +495,3 @@ pub fn measure_plain(text: &str, size: f64, scale: f64) -> i32 {
         .map(|v| v.0)
         .unwrap_or_else(|_| measure(text, size, scale))
 }
-pub fn tooltip_line_width(text: &str, scale: f64) -> i32 {
-    measure_plain(text, 12., scale).min((620. * scale) as i32) + (20. * scale) as i32
-}
