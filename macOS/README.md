@@ -1,4 +1,4 @@
-# MiniBar para macOS — prévia 0.1.3
+# MiniBar para macOS — prévia 0.1.10
 
 Widget nativo SwiftUI/AppKit, com um pacote universal `arm64` (chips M) + `x86_64` (Intel), para **macOS 14 Sonoma ou superior**. A implementação busca os recursos da edição Windows; as integrações e o comportamento ainda precisam de validação real. **Esta prévia não deve ser tratada como uma versão estável com paridade total.**
 
@@ -12,10 +12,10 @@ O ícone de onda fica na barra de menus e oferece reprodução, preferências e 
 
 | Recurso | Implementação macOS e limite |
 | --- | --- |
-| Faixa, artista, álbum, capa | Music e Spotify por Apple Events; navegadores pela extensão opcional. Capa depende do que a origem fornece. |
+| Faixa, artista, álbum, capa | Music, Spotify, QuickTime e VLC por Apple Events. Navegadores compatíveis por automação ou extensão opcional. Capa depende do que a origem fornece. |
 | Anterior, reproduzir/pausar, próxima | Comandos nativos no Music e Spotify. Extensão usa os handlers Media Session da página; há fallback para botões do YouTube/Spotify Web. Sites sem esses handlers/botões não oferecem anterior/próxima. |
 | Progresso e seleção de minutagem | Slider com posição/duração. Seek depende de mídia finita e do suporte da origem; transmissões ao vivo podem não permitir. |
-| Abrir a origem | Ativa Music/Spotify ou a aba correspondente no navegador conectado. |
+| Abrir a origem | Abre o player ou a aba de origem ao clicar no título ou na capa. |
 | Letras sincronizadas no título | LRC local prioritário, múltiplas marcas e offset. Consulta LRCLIB opcional, desligada por padrão. Sem letra válida, mantém o título. |
 | 11 temas | Mesmas opções nominais e paleta de origem. Adaptativo calcula a cor a partir da capa; aparência nativa difere do WPF. |
 | Fixo à esquerda/direita | Janela posicionada nos cantos inferiores da área útil do monitor, respeitando o espaço reservado ao Dock. Não é uma integração dentro do Dock. |
@@ -28,28 +28,33 @@ O ícone de onda fica na barra de menus e oferece reprodução, preferências e 
 
 No layout horizontal, a largura cresce conforme o título/verso e mantém a maior largura durante a faixa, limitada à área útil do monitor e a 1.100 pontos. O alinhamento e a distribuição de espaço diferem da barra de tarefas do Windows. Letras e preferências do Windows não são importadas automaticamente.
 
-## Extensão opcional para navegadores
+## Navegadores
 
-### Sem extensão
+### Sem extensão · opção recomendada
 
-1. No MiniBar, abra **Preferências → Navegadores** e ligue **Controlar mídia sem extensão**.
-2. No Safari, mostre os recursos para desenvolvedores e habilite **Permitir JavaScript de Eventos Apple**. No Chrome, procure a opção em **Visualizar → Desenvolvedor**. Em outros navegadores, a opção depende da versão e do menu disponível.
-3. Inicie um vídeo ou áudio e autorize o MiniBar quando o macOS pedir. Em **Origem**, escolha **Automática** ou **Navegador**.
+1. Instale o MiniBar em **Aplicativos** e encerre qualquer cópia antiga. Clique com o botão direito no widget, abra **Preferências…**, role até **Navegadores** e ligue **Controlar mídia sem extensão**.
+2. No navegador que deseja usar, habilite **Permitir JavaScript de Eventos Apple** (*Allow JavaScript from Apple Events*).
+   - **Safari e Safari Technology Preview:** abra **Ajustes → Avançado**, marque **Mostrar recursos para desenvolvedores web** e abra a aba **Desenvolvedor** nos Ajustes. Na seção **Automação**, habilite a opção. [Guia do Safari](https://developer.apple.com/documentation/safari-developer-tools/developer-settings)
+   - **Chrome e Brave:** com o navegador em primeiro plano, procure na barra de menus do macOS em **Visualizar → Desenvolvedor**. Em inglês, o caminho é **View → Developer**. [Guia do Chromium](https://chromium.googlesource.com/experimental/website/+/HEAD/site/developers/applescript.md)
+   - **Edge, Chromium, Arc, Vivaldi, Opera e Opera GX:** procure o mesmo item. A disponibilidade e o caminho variam por versão.
+3. Abra o YouTube e dê play. Quando o macOS perguntar se o MiniBar pode controlar aquele navegador, clique em **Permitir**. Se já tiver negado, confira **Ajustes do Sistema → Privacidade e Segurança → Automação → MiniBar**.
+4. Nas **Preferências** do MiniBar, deixe **Origem** em **Automática** ou **Navegador**. No widget, confira o título e a minutagem, teste pausar e clique na capa para voltar à aba.
 
-A integração consulta somente navegadores abertos. Há adaptadores para Safari, Safari Technology Preview, Chrome, Brave, Edge, Chromium, Arc, Vivaldi, Opera e Opera GX. A disponibilidade depende do dicionário de automação e da permissão de JavaScript de cada versão. Ela lê áudio e vídeo HTML na página principal, inclusive arquivos locais que o navegador consiga reproduzir, e oferece play, pause e ajuste de posição onde o player permitir. Capas e metadados adicionais dependem do site. Firefox, páginas sem automação e players incorporados em iframes ficam fora dessa opção.
+A automação lê áudio e vídeo HTML na página principal, inclusive arquivos locais que o navegador consiga reproduzir. Capa, ajuste de posição e avanço de faixa dependem do player. Firefox e players incorporados em iframes ficam fora desse modo. Para arquivos locais como MP4 e MKV, selecione **QuickTime Player**, **VLC** ou **Automática**, conforme o aplicativo que abre o arquivo.
 
-Para arquivos em aplicativos desktop, selecione **QuickTime Player**, **VLC** ou **Automática**. O MiniBar controla o que o aplicativo consegue abrir, como MP4 no QuickTime e MP4 ou MKV no VLC.
+### Com extensão · alternativa
 
-### Com extensão
+1. Baixe e extraia `MiniBar-BrowserExtension.zip` em uma pasta definitiva.
+2. Abra a página de extensões do navegador. Use `brave://extensions`, `chrome://extensions` ou `edge://extensions`. No Chromium, use `chrome://extensions`.
+3. Ligue **Modo de desenvolvedor**, clique em **Carregar sem compactação** e selecione a pasta extraída **BrowserExtension**, que contém o `manifest.json`.
+4. Copie o **ID da extensão** de 32 letras. No MiniBar, abra **Preferências… → Navegadores**, selecione o navegador, cole o ID e clique em **Conectar extensão a este aplicativo**.
+5. Na página de extensões, clique em **Recarregar** na extensão. Recarregue a aba do YouTube, dê play e escolha **Automática** ou **Navegador** como origem no MiniBar.
 
-1. Extraia `MiniBar-BrowserExtension.zip` em uma pasta definitiva. Os fontes estão em `macOS/BrowserExtension`.
-2. No Chrome, Edge ou Brave, abra a página de extensões, ative o modo de desenvolvedor e escolha **Carregar sem compactação** para essa pasta.
-3. Copie o ID da extensão (32 letras). Abra **MiniBar → Preferências → Navegadores**, selecione **Brave**, **Chrome**, **Edge** ou **Chromium**, informe o ID e clique em **Conectar extensão a este aplicativo**. A configuração escreve somente no navegador escolhido; falhas em outro navegador não bloqueiam a instalação.
-4. Recarregue a extensão e as abas com mídia. Escolha **Automática** ou **Navegador** como origem.
+Para testar somente a extensão, deixe **Controlar mídia sem extensão** desligado. Se mover o MiniBar.app de pasta, repita a conexão.
 
-A extensão solicita acesso a páginas e abas para ler elementos `audio`/`video`, metadados da mídia e identificar/ativar a aba. Não lê histórico, perfis, credenciais ou cookies. Opera somente nas páginas onde o navegador permite scripts; páginas internas, players sem elementos HTML de mídia e algumas proteções de conteúdo não são compatíveis. A integração ainda não foi publicada em loja nem testada ponta a ponta em navegadores reais. Safari e Firefox não estão incluídos nesta prévia.
+A extensão solicita acesso a páginas e abas para ler elementos `audio`/`video`, metadados da mídia e identificar/ativar a aba. Não lê histórico, perfis, credenciais ou cookies. Opera somente nas páginas onde o navegador permite scripts; páginas internas, players sem elementos HTML de mídia e algumas proteções de conteúdo não são compatíveis. A integração ainda não foi publicada em loja nem testada ponta a ponta em navegadores reais. O pacote da extensão é para Brave, Chrome, Edge e Chromium.
 
-A conexão instala um launcher e um manifest Native Messaging para o navegador escolhido **somente para a conta atual** em `~/Library/Application Support`. O launcher aponta para a posição atual do `.app`; se mover o aplicativo, conecte novamente. O host troca JSON com o aplicativo pela pasta `MiniBar`, sem servidor de rede local. Cada navegador mantém apenas a sessão de mídia mais recente; disputa entre várias abas e vários navegadores simultâneos ainda precisa de melhoria.
+A conexão instala um launcher e um manifest Native Messaging para o navegador escolhido **somente para a conta atual** em `~/Library/Application Support`. O launcher aponta para a posição atual do `.app`; se mover o aplicativo, conecte novamente. O host troca JSON com o aplicativo pela pasta `MiniBar`, sem servidor de rede local. A extensão mantém a aba selecionada quando ela pausa e dá prioridade à reprodução ativa. A disputa entre navegadores simultâneos ainda precisa de validação.
 
 Para remover a integração, apague a extensão no navegador e os arquivos `br.com.fhcalmeida.minibar.json` em `Google/Chrome/NativeMessagingHosts`, `Microsoft Edge/NativeMessagingHosts`, `BraveSoftware/Brave-Browser/NativeMessagingHosts` e `Chromium/NativeMessagingHosts`, dentro de `~/Library/Application Support`.
 
