@@ -5,6 +5,8 @@ import ServiceManagement
 @main struct MiniBarApp {
     static func main(){
         if CommandLine.arguments.contains("--browser-host"){do{try browserHost()}catch{fputs("\(error)\n",stderr)};return}
+        if CommandLine.arguments.contains("--battery-diagnostic"){do{for device in try batteries(){print(device.label)}}catch{fputs("\(error)\n",stderr);exit(1)};return}
+        if let index=CommandLine.arguments.firstIndex(of:"--render-previews"),CommandLine.arguments.count>index+1{do{_ = NSApplication.shared;try renderWidgetPreviews(to:URL(fileURLWithPath:CommandLine.arguments[index+1]));return}catch{fputs("\(error)\n",stderr);exit(1)}}
         if CommandLine.arguments.contains("--self-test"){do{try selfTest();print("MiniBar: letras, temas e protocolo OK")}catch{fputs("\(error)\n",stderr);exit(1)};return}
         let app=NSApplication.shared;let delegate=AppDelegate();app.delegate=delegate;app.setActivationPolicy(.accessory);app.run();withExtendedLifetime(delegate){}
     }
@@ -13,19 +15,19 @@ import ServiceManagement
     let player=Player();var panels=[NSPanel]();var status:NSStatusItem!;var settings:NSWindow?
     func applicationDidFinishLaunching(_ notification:Notification){
         status=NSStatusBar.system.statusItem(withLength:NSStatusItem.squareLength);status.button?.image=NSImage(systemSymbolName:"waveform",accessibilityDescription:"MiniBar")
-        let menu=NSMenu()
-        for (title,selector,key) in [("Mostrar MiniBar",#selector(show),""),("Reproduzir / pausar",#selector(toggle),""),("Preferências…",#selector(preferences),","),("Associar letra .lrc…",#selector(importLyrics),""),("Sair",#selector(quit),"q")] {let item=menu.addItem(withTitle:title,action:selector,keyEquivalent:key);item.target=self};status.menu=menu
+        let menu=NSMenu();menu.delegate=self;status.menu=menu
         player.onLayout={[weak self] in self?.rebuild()};player.onVisibility={[weak self] in self?.visibility()};player.onWidth={[weak self] width in self?.resize(width)}
         NotificationCenter.default.addObserver(self,selector:#selector(rebuild),name:NSApplication.didChangeScreenParametersNotification,object:nil)
         rebuild();player.start()
     }
     @objc func rebuild(){
         panels.forEach{$0.orderOut(nil)};panels=[]
+        updateStatusItem();guard player.presentation != "Barra de menus" else{return}
         let screens=player.multiple ? NSScreen.screens:Array(NSScreen.screens.prefix(1))
         for (index,screen) in screens.enumerated(){
-            let vertical=player.layout=="Vertical";let size=NSSize(width:vertical ? 240:min(player.expandedWidth,screen.visibleFrame.width-28),height:vertical ? 310:124)
+            let vertical=player.layout=="Vertical";let size=widgetSize(vertical:vertical,compact:player.compact,expanded:player.expanded,titleWidth:player.expandedWidth,availableWidth:screen.visibleFrame.width)
             let p=NSPanel(contentRect:NSRect(origin:.zero,size:size),styleMask:[.borderless,.nonactivatingPanel],backing:.buffered,defer:false)
-            p.isOpaque=false;p.backgroundColor = .clear;p.hasShadow=true;p.level=player.behind ? .normal:.floating;p.isMovableByWindowBackground=player.placement=="Flutuante";p.collectionBehavior=[.canJoinAllSpaces,.fullScreenAuxiliary];p.isReleasedWhenClosed=false
+            p.isOpaque=false;p.backgroundColor = .clear;p.hasShadow=true;p.level=player.behind ? .normal:.floating;p.isMovableByWindowBackground=true;p.collectionBehavior=[.canJoinAllSpaces,.fullScreenAuxiliary];p.isReleasedWhenClosed=false
             p.contentView=NSHostingView(rootView:Widget().environmentObject(player));p.setContentSize(size)
             let frame=screen.visibleFrame
             var origin=NSPoint(x:player.placement=="Fixo à direita" ? frame.maxX-size.width-14:frame.minX+14,y:frame.minY+14)
@@ -34,7 +36,7 @@ import ServiceManagement
         };visibility()
     }
     func resize(_ width:CGFloat){
-        guard player.layout=="Horizontal" else{return}
+        guard player.layout=="Horizontal",!player.compact else{return}
         for panel in panels{guard let screen=panel.screen else{continue};var frame=panel.frame
             frame.size.width=min(width,max(240,screen.visibleFrame.width-28))
             if player.placement=="Fixo à direita"{frame.origin.x=screen.visibleFrame.maxX-frame.width-14}
@@ -42,7 +44,22 @@ import ServiceManagement
             panel.setFrame(frame,display:true)
         }
     }
-    @objc func show(){panels.forEach{$0.orderFrontRegardless()}}
+    @objc func show(){if player.presentation=="Barra de menus"{player.presentation="Ambos"};panels.forEach{$0.orderFrontRegardless()}}
+    func updateStatusItem(){
+        guard let button=status?.button else{return}
+        let inBar=player.presentation != "Widget"
+        status.length=inBar && player.menuBarTitle ? NSStatusItem.variableLength:NSStatusItem.squareLength
+        button.title=inBar && player.menuBarTitle ? String((player.track.title.isEmpty ? "MiniBar":player.track.title).prefix(28)):""
+        button.font=NSFont.systemFont(ofSize:12,weight:.medium);button.imagePosition = .imageLeading
+        if inBar,let artwork=player.artwork,let image=artwork.copy() as? NSImage{image.size=NSSize(width:18,height:18);button.image=image}
+        else{button.image=NSImage(systemSymbolName:player.track.playing ? "waveform":"music.note",accessibilityDescription:"MiniBar")}
+        button.toolTip="MiniBar • \(player.track.title)\n\(player.track.artist)\nClique para controles e preferências"
+    }
+    @objc func previous(){player.command("previous")}
+    @objc func next(){player.command("next")}
+    @objc func openOrigin(){player.command("open")}
+    @objc func backTen(){player.command("seek",max(0,player.track.position-10))}
+    @objc func forwardTen(){player.command("seek",min(player.track.duration,player.track.position+10))}
     @objc func toggle(){player.command("toggle")}
     @objc func importLyrics(){player.importLyrics()}
     @objc func preferences(){
@@ -51,6 +68,7 @@ import ServiceManagement
     }
     @objc func quit(){NSApp.terminate(nil)}
     func visibility(){
+        updateStatusItem()
         guard player.placement != "Flutuante",player.hideFullscreen else{for panel in panels where !panel.isVisible{panel.orderFrontRegardless()};return}
         let windows=CGWindowListCopyWindowInfo([.optionOnScreenOnly,.excludeDesktopElements],kCGNullWindowID) as? [[String:Any]] ?? []
         let primaryHeight=NSScreen.screens.first?.frame.maxY ?? 0
@@ -66,6 +84,18 @@ import ServiceManagement
         }
     }
 }
+extension AppDelegate:NSMenuDelegate {
+    func menuWillOpen(_ menu:NSMenu){
+        menu.removeAllItems()
+        if !player.track.title.isEmpty{menu.addItem(withTitle:player.track.title,action:nil,keyEquivalent:"");menu.addItem(withTitle:player.track.artist,action:nil,keyEquivalent:"");menu.addItem(.separator())}
+        for (title,selector) in [("Abrir origem",#selector(openOrigin)),("Anterior",#selector(previous)),(player.track.playing ? "Pausar":"Reproduzir",#selector(toggle)),("Próxima",#selector(next)),("Voltar 10 segundos",#selector(backTen)),("Avançar 10 segundos",#selector(forwardTen))] {
+            let item=menu.addItem(withTitle:title,action:selector,keyEquivalent:"");item.target=self
+        }
+        menu.addItem(.separator())
+        if player.showBattery{for device in player.battery{menu.addItem(withTitle:device.label,action:nil,keyEquivalent:"")};menu.addItem(.separator())}
+        for (title,selector,key) in [("Mostrar widget",#selector(show),""),("Preferências…",#selector(preferences),","),("Associar letra .lrc…",#selector(importLyrics),""),("Sair",#selector(quit),"q")] {let item=menu.addItem(withTitle:title,action:selector,keyEquivalent:key);item.target=self}
+    }
+}
 extension AppDelegate:NSWindowDelegate {
     func windowDidMove(_ notification:Notification){guard player.placement=="Flutuante",let window=notification.object as? NSWindow,let id=window.identifier?.rawValue else{return};player.defaults.set(NSStringFromPoint(window.frame.origin),forKey:"origin-\(id)")}
 }
@@ -73,32 +103,53 @@ struct Widget:View {
     @EnvironmentObject var p:Player
     var theme:Theme{p.selectedTheme}
     var body:some View {
-        VStack(spacing:8){
-            if p.layout=="Vertical"{art.frame(width:110,height:110);labels;controls}
-            else{HStack(spacing:12){art.frame(width:52,height:52);labels;controls}}
-            if p.track.duration>0{Slider(value:Binding(get:{min(max(0,p.track.position),p.track.duration)},set:{p.command("seek",$0)}),in:0...max(1,p.track.duration)).tint(rgb(theme.accent)).help("\(time(p.track.position)) / \(time(p.track.duration))")}
-            if p.showBattery{HStack(spacing:10){if p.battery.isEmpty{Image(systemName:"battery.0percent");Text(p.batteryStatus).lineLimit(1)}else{ForEach(p.battery){b in Label("\(b.name) \(b.percent)%",systemImage:"battery.75percent")}}}.font(.caption2).opacity(0.8)}
-        }.padding(14).frame(maxWidth:.infinity,maxHeight:.infinity)
+        VStack(spacing:p.compact ? 6:8){
+            HStack(spacing:4){
+                DragGrip{p.detachForDrag()}.frame(height:12).help("Arraste aqui para mover o MiniBar")
+                if p.compact{Button{p.expanded.toggle()}label:{Image(systemName:p.expanded ? "chevron.up":"chevron.down").font(.system(size:10,weight:.semibold))}.buttonStyle(.plain).help(p.expanded ? "Recolher controles":"Expandir controles")}
+            }
+            if p.layout=="Vertical"{art.frame(width:p.compact ? 124:110,height:p.compact ? 124:110);labels;if !p.compact || p.expanded{controls}}
+            else{HStack(spacing:10){art.frame(width:48,height:48);labels;if !p.compact || p.expanded{controls}}}
+            if !p.compact || p.expanded {
+                if p.track.duration>0{SeekBar().environmentObject(p)}
+                if p.showBattery{batterySummary}
+            }
+        }.padding(p.compact ? 10:14).frame(maxWidth:.infinity,maxHeight:.infinity)
         .foregroundStyle(rgb(theme.fg)).background(p.theme=="Adaptativo" ? artworkColor(p.artwork):rgb(theme.bg).opacity(p.theme=="Padrão (transparente)" ? 0.55:0.96),in:RoundedRectangle(cornerRadius:16))
         .overlay{RoundedRectangle(cornerRadius:16).strokeBorder(rgb(theme.accent).opacity(0.25))}
-        .contextMenu{Button("Abrir origem"){p.command("open")};Button("Letra local .lrc…"){p.importLyrics()};Button("Preferências…"){(NSApp.delegate as? AppDelegate)?.preferences()};Divider();Button("Sair"){NSApp.terminate(nil)}}
+        .contextMenu{Button("Abrir origem"){p.command("open")};Button(p.compact ? "Tamanho padrão":"Tamanho compacto"){p.compact.toggle()};Button("Somente na barra de menus"){p.presentation="Barra de menus"};Button("Preferências…"){(NSApp.delegate as? AppDelegate)?.preferences()};Divider();Button("Sair"){NSApp.terminate(nil)}}
     }
-    var art:some View{Group{if let image=p.artwork{Image(nsImage:image).resizable().scaledToFill()}else{Image(systemName:"music.note").resizable().scaledToFit().padding(12)}}.clipShape(RoundedRectangle(cornerRadius:9)).onTapGesture{p.command("open")}.help("Abrir \(p.track.source)")}
-    var labels:some View{VStack(alignment:.leading,spacing:4){Text(p.showLyrics && !p.lyric.isEmpty ? p.lyric:(p.track.title.isEmpty ? "MiniBar":p.track.title)).font(.system(size:14,weight:.semibold)).lineLimit(1)
-        Text(p.track.artist.isEmpty ? "Reproduza no Music, Spotify ou navegador":p.track.artist).font(.caption).opacity(0.75).lineLimit(1)
-    }.frame(maxWidth:.infinity,alignment:.leading).onTapGesture{p.command("open")}.help("\(p.track.title)\n\(p.track.artist)\n\(p.track.source)")}
+    var batterySummary:some View {
+        HStack(spacing:5){
+            if let first=p.battery.first{Image(systemName:first.symbol);Text(first.label).lineLimit(1);if p.battery.count>1{Text("+\(p.battery.count-1)")}}
+            else{Image(systemName:"battery.0percent");Text(p.batteryStatus).lineLimit(1)}
+        }.font(.caption2).opacity(0.8).help(p.battery.map(\.label).joined(separator:"\n"))
+    }
+    var art:some View{MediaLink(enabled:!p.track.source.isEmpty,accent:rgb(theme.accent),action:{p.command("open")}){
+        Group{if let image=p.artwork{Image(nsImage:image).resizable().scaledToFill()}else{Image(systemName:"music.note").resizable().scaledToFit().padding(12)}}.clipShape(RoundedRectangle(cornerRadius:9))
+    }.help("Abrir \(p.track.source)")}
+    var labels:some View{MediaLink(enabled:!p.track.source.isEmpty,accent:rgb(theme.accent),action:{p.command("open")}){
+        VStack(alignment:p.layout=="Vertical" ? .center:.leading,spacing:4){Text(p.showLyrics && !p.lyric.isEmpty ? p.lyric:(p.track.title.isEmpty ? "MiniBar":p.track.title)).font(.system(size:p.compact ? 12:14,weight:.semibold)).lineLimit(p.layout=="Vertical" && p.compact ? 2:1).multilineTextAlignment(p.layout=="Vertical" ? .center:.leading).fixedSize(horizontal:false,vertical:p.layout=="Vertical")
+            Text(p.track.artist.isEmpty ? "Reproduza no Music, Spotify ou navegador":p.track.artist).font(.caption).opacity(0.75).lineLimit(1).frame(maxWidth:.infinity,alignment:p.layout=="Vertical" ? .center:.leading)
+        }.frame(maxWidth:.infinity,alignment:p.layout=="Vertical" ? .center:.leading).padding(.horizontal,5).padding(.vertical,4)
+    }.help("Clique para abrir a origem\n\(p.track.title)\n\(p.track.artist)\n\(p.track.source)")}
     var controls:some View{HStack(spacing:12){Button{p.command("previous")}label:{Image(systemName:"backward.end.fill")};Button{p.command("toggle")}label:{Image(systemName:p.track.playing ? "pause.fill":"play.fill").font(.title3)};Button{p.command("next")}label:{Image(systemName:"forward.end.fill")}}.buttonStyle(.plain).disabled(p.track.source.isEmpty)}
     func time(_ seconds:Double)->String{String(format:"%d:%02d",max(0,Int(seconds))/60,max(0,Int(seconds))%60)}
 }
 struct Preferences:View {
     @EnvironmentObject var p:Player
     @State private var extensionID=""
+    @State private var browser=BrowserTarget.brave
     var body:some View{Form{
         Section("Reprodução"){
             Picker("Origem",selection:$p.source){ForEach(["Automática","Music","Spotify","Navegador"],id:\.self){Text($0)}}
             Text("Autorize Music e Spotify em Privacidade e Segurança → Automação. Navegadores usam a extensão opcional.").font(.caption).foregroundStyle(.secondary)
         }
         Section("Aparência e posição"){
+            Picker("Exibir em",selection:$p.presentation){ForEach(["Widget","Barra de menus","Ambos"],id:\.self){Text($0)}}
+            Toggle("Mostrar título da faixa na barra de menus",isOn:$p.menuBarTitle)
+            Toggle("Modo compacto",isOn:$p.compact)
+            Text("No modo compacto, use a seta para expandir os controles. Arraste pela alça superior para mover.").font(.caption).foregroundStyle(.secondary)
             Picker("Tema",selection:$p.theme){ForEach(Theme.all){Text($0.name).tag($0.name)}}
             Picker("Layout",selection:$p.layout){Text("Horizontal").tag("Horizontal");Text("Vertical").tag("Vertical")}
             Picker("Posição",selection:$p.placement){ForEach(["Flutuante","Fixo à esquerda","Fixo à direita"],id:\.self){Text($0)}}
@@ -106,6 +157,7 @@ struct Preferences:View {
             Toggle("Ficar atrás das janelas",isOn:$p.behind)
             Toggle("Ocultar em tela cheia no modo fixo",isOn:$p.hideFullscreen)
             Toggle("Exibir bateria dos dispositivos compatíveis",isOn:$p.showBattery)
+            Button("Atualizar baterias agora"){p.refreshBatteries()}.disabled(p.pollingBattery)
         }
         Section("Letras"){
             Toggle("Exibir letra sincronizada no título",isOn:$p.showLyrics)
@@ -115,8 +167,9 @@ struct Preferences:View {
         }
         Section("Navegadores"){
             Text("Carregue a pasta BrowserExtension como extensão descompactada no Chrome, Edge ou Brave. Copie o ID da extensão abaixo; mantenha o .app na pasta definitiva.").font(.caption)
+            Picker("Navegador",selection:$browser){ForEach(BrowserTarget.allCases){Text($0.rawValue).tag($0)}}
             TextField("ID da extensão",text:$extensionID)
-            Button("Conectar extensão a este aplicativo"){do{try installBrowserHost(extensionID:extensionID);p.error="Conexão configurada. Recarregue a extensão e a aba de mídia."}catch{p.error=error.localizedDescription}}
+            Button("Conectar extensão a este aplicativo"){do{try installBrowserHost(extensionID:extensionID,browser:browser);p.error="Conexão com \(browser.rawValue) configurada. Recarregue a extensão e a aba de mídia."}catch{p.error=error.localizedDescription}}
         }
         Section("Sistema"){
             Toggle("Iniciar ao entrar no macOS",isOn:Binding(get:{p.loginEnabled},set:{p.setLogin($0)}))

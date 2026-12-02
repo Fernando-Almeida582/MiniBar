@@ -9,6 +9,10 @@ import ServiceManagement
     @Published var battery=[Battery]()
     @Published var batteryStatus="Consultando dispositivos…"
     @Published var error=""
+    @Published var compact:Bool {didSet{defaults.set(compact,forKey:"compact");onLayout?()}}
+    @Published var presentation:String {didSet{defaults.set(presentation,forKey:"presentation");onLayout?()}}
+    @Published var menuBarTitle:Bool {didSet{defaults.set(menuBarTitle,forKey:"menuBarTitle")}}
+    @Published var expanded=false {didSet{onLayout?()}}
     @Published var source:String {didSet{defaults.set(source,forKey:"source");tick()}}
     @Published var theme:String {didSet{defaults.set(theme,forKey:"theme")}}
     @Published var layout:String {didSet{defaults.set(layout,forKey:"layout");onLayout?()}}
@@ -16,28 +20,37 @@ import ServiceManagement
     @Published var multiple:Bool {didSet{defaults.set(multiple,forKey:"multiple");onLayout?()}}
     @Published var behind:Bool {didSet{defaults.set(behind,forKey:"behind");onLayout?()}}
     @Published var hideFullscreen:Bool {didSet{defaults.set(hideFullscreen,forKey:"hideFullscreen")}}
-    @Published var showBattery:Bool {didSet{defaults.set(showBattery,forKey:"showBattery")}}
+    @Published var showBattery:Bool {didSet{defaults.set(showBattery,forKey:"showBattery");if showBattery{refreshBatteries()}}}
     @Published var showLyrics:Bool {didSet{defaults.set(showLyrics,forKey:"showLyrics");loadLyrics()}}
     @Published var onlineLyrics:Bool {didSet{defaults.set(onlineLyrics,forKey:"onlineLyrics");loadLyrics()}}
     @Published var loginEnabled=false
     var expandedWidth:CGFloat=470
     var onWidth:((CGFloat)->Void)?
-    let defaults=UserDefaults.standard
+    let defaults:UserDefaults
     let queue=DispatchQueue(label:"br.com.fhcalmeida.minibar.media",qos:.utility)
+    let batteryQueue=DispatchQueue(label:"br.com.fhcalmeida.minibar.battery",qos:.utility)
+    var pollingBattery=false
     var timer:Timer?;var polling=false;var ticks=0;var onLayout:(()->Void)?;var onVisibility:(()->Void)?
     var lyricsTask:Task<Void,Never>?
-    init(){
+    init(defaults:UserDefaults = .standard){
+        self.defaults=defaults
+        compact=defaults.object(forKey:"compact") as? Bool ?? true;presentation=defaults.string(forKey:"presentation") ?? "Widget";menuBarTitle=defaults.object(forKey:"menuBarTitle") as? Bool ?? true
         source=defaults.string(forKey:"source") ?? "Automática";theme=defaults.string(forKey:"theme") ?? "Escuro";layout=defaults.string(forKey:"layout") ?? "Horizontal";placement=defaults.string(forKey:"placement") ?? "Flutuante"
         multiple=defaults.bool(forKey:"multiple");behind=defaults.bool(forKey:"behind");hideFullscreen=defaults.object(forKey:"hideFullscreen") as? Bool ?? true;showBattery=defaults.object(forKey:"showBattery") as? Bool ?? true
         showLyrics=defaults.bool(forKey:"showLyrics");onlineLyrics=defaults.bool(forKey:"onlineLyrics")
         loginEnabled=SMAppService.mainApp.status == .enabled
+    }
+    func detachForDrag(){
+        guard placement != "Flutuante" else{return}
+        let layoutAction=onLayout;onLayout=nil;placement="Flutuante";onLayout=layoutAction
     }
     func start(){tick();timer=Timer.scheduledTimer(withTimeInterval:1,repeats:true){[weak self]_ in Task{@MainActor in self?.tick()}}}
     var lyric:String{lines.last(where:{$0.time<=track.position})?.text ?? ""}
     var selectedTheme:Theme{Theme.all.first(where:{$0.name==theme}) ?? Theme.all[1]}
     func tick(){
         onVisibility?();guard !polling else{return};polling=true;ticks+=1
-        let source=self.source;let refreshBattery=showBattery && ticks%30==1;let oldKey=track.key
+        if showBattery && ticks%30==1{refreshBatteries()}
+        let source=self.source;let oldKey=track.key
         queue.async{[weak self] in
             var candidates=[Track]();var errors=[String]()
             for app in ["Spotify","Music"] where source=="Automática" || source==app {
@@ -47,13 +60,23 @@ import ServiceManagement
             let chosen=candidates.first(where:{$0.playing}) ?? candidates.first ?? Track()
             var image:NSImage?;if chosen.key != oldKey && ["Music","Spotify"].contains(chosen.source){image=try? nativeArtwork(chosen.source)}
             else if chosen.key != oldKey,let url=URL(string:chosen.artwork),url.scheme=="https" {image=NSImage(contentsOf:url)}
-            let result:Result<[Battery],Error>?=refreshBattery ? Result{try batteries()}:nil
             Task{@MainActor in guard let self else{return};self.polling=false
                 let changed=self.track.key != chosen.key;self.track=chosen
                 if changed{self.artwork=image;self.loadLyrics()}
                 self.adaptWidth(reset:changed)
-                if let result{switch result{case .success(let b):self.battery=b;self.batteryStatus=b.isEmpty ? "Nenhum dispositivo com bateria exposta ao macOS":"";case .failure:self.battery=[];self.batteryStatus="Bateria indisponível"}}
                 if !errors.isEmpty && chosen.title.isEmpty{self.error=errors.joined(separator:"\n")}
+            }
+        }
+    }
+    func refreshBatteries(){
+        guard showBattery,!pollingBattery else{return};pollingBattery=true
+        batteryQueue.async{[weak self] in
+            let result=Result{try batteries()}
+            Task{@MainActor in guard let self else{return};self.pollingBattery=false
+                switch result{
+                case .success(let devices):self.battery=devices;self.batteryStatus=devices.isEmpty ? "Nenhum dispositivo com bateria detectado":""
+                case .failure:self.batteryStatus="Consulta de bateria indisponível" // Preserve the last successful readings.
+                }
             }
         }
     }

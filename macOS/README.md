@@ -1,4 +1,4 @@
-# MiniBar para macOS — prévia 0.1.0
+# MiniBar para macOS — prévia 0.1.1
 
 Widget nativo SwiftUI/AppKit, com um pacote universal `arm64` (chips M) + `x86_64` (Intel), para **macOS 14 Sonoma ou superior**. A implementação busca os recursos da edição Windows; as integrações e o comportamento ainda precisam de validação real. **Esta prévia não deve ser tratada como uma versão estável com paridade total.**
 
@@ -23,7 +23,7 @@ O ícone de onda fica na barra de menus e oferece reprodução, preferências e 
 | Múltiplos monitores | Uma janela por monitor; estado e consultas compartilhados. |
 | Ocultar em tela cheia | Estimativa pelas dimensões das janelas, no modo fixo; precisa de validação em jogos/Spaces/monitores distintos. |
 | Ficar atrás das janelas | Nível de janela normal. Outras janelas podem cobrir o widget; recupere pelo menu. |
-| Bateria Bluetooth/USB/2,4 GHz | Consulta somente leitura das propriedades de bateria expostas em IOHIDDevice no I/O Registry, a cada 30 s. Não cobre protocolos proprietários nem garante AirPods ou todos os aparelhos Bluetooth. Ausência de leitura não significa ausência de dispositivos conectados. |
+| Bateria Bluetooth/USB/2,4 GHz | Combina acessórios de energia do macOS (`pmset -g accps`, incluindo fones de áudio), Bluetooth conectado, propriedades I/O Registry, campos Feature HID padrão e fontes UPS/USB, a cada 30 s em uma fila separada da reprodução. Quando conectado sem porcentagem, exibe bateria indisponível. Protocolos proprietários não expostos continuam dependentes de integração do fabricante. |
 | Iniciar com o sistema | ServiceManagement, habilitado explicitamente pelo usuário. Requer autorização do macOS; coloque o app na pasta definitiva primeiro. |
 
 No layout horizontal, a largura cresce conforme o título/verso e mantém a maior largura durante a faixa, limitada à área útil do monitor e a 1.100 pontos. O alinhamento e a distribuição de espaço diferem da barra de tarefas do Windows. Letras e preferências do Windows não são importadas automaticamente.
@@ -32,12 +32,12 @@ No layout horizontal, a largura cresce conforme o título/verso e mantém a maio
 
 1. Extraia `MiniBar-BrowserExtension.zip` em uma pasta definitiva. Os fontes estão em `macOS/BrowserExtension`.
 2. No Chrome, Edge ou Brave, abra a página de extensões, ative o modo de desenvolvedor e escolha **Carregar sem compactação** para essa pasta.
-3. Copie o ID da extensão (32 letras). Abra **MiniBar → Preferências → Navegadores**, informe o ID e clique em **Conectar extensão a este aplicativo**.
+3. Copie o ID da extensão (32 letras). Abra **MiniBar → Preferências → Navegadores**, selecione **Brave**, **Chrome**, **Edge** ou **Chromium**, informe o ID e clique em **Conectar extensão a este aplicativo**. A configuração escreve somente no navegador escolhido; falhas em outro navegador não bloqueiam a instalação.
 4. Recarregue a extensão e as abas com mídia. Escolha **Automática** ou **Navegador** como origem.
 
 A extensão solicita acesso a páginas e abas para ler elementos `audio`/`video`, metadados da mídia e identificar/ativar a aba. Não lê histórico, perfis, credenciais ou cookies. Opera somente nas páginas onde o navegador permite scripts; páginas internas, players sem elementos HTML de mídia e algumas proteções de conteúdo não são compatíveis. A integração ainda não foi publicada em loja nem testada ponta a ponta em navegadores reais. Safari e Firefox não estão incluídos nesta prévia.
 
-A conexão instala um launcher e manifests Native Messaging **somente para a conta atual** em `~/Library/Application Support`. O launcher aponta para a posição atual do `.app`; se mover o aplicativo, conecte novamente. O host troca JSON com o aplicativo pela pasta `MiniBar`, sem servidor de rede local. Cada navegador mantém apenas a sessão de mídia mais recente; disputa entre várias abas e vários navegadores simultâneos ainda precisa de melhoria.
+A conexão instala um launcher e um manifest Native Messaging para o navegador escolhido **somente para a conta atual** em `~/Library/Application Support`. O launcher aponta para a posição atual do `.app`; se mover o aplicativo, conecte novamente. O host troca JSON com o aplicativo pela pasta `MiniBar`, sem servidor de rede local. Cada navegador mantém apenas a sessão de mídia mais recente; disputa entre várias abas e vários navegadores simultâneos ainda precisa de melhoria.
 
 Para remover a integração, apague a extensão no navegador e os arquivos `br.com.fhcalmeida.minibar.json` em `Google/Chrome/NativeMessagingHosts`, `Microsoft Edge/NativeMessagingHosts`, `BraveSoftware/Brave-Browser/NativeMessagingHosts` e `Chromium/NativeMessagingHosts`, dentro de `~/Library/Application Support`.
 
@@ -62,3 +62,17 @@ O script compila as duas arquiteturas e gera os ZIPs em `macOS/dist`. `SIGN_IDEN
 Os testes verificam LRC, os 11 temas, codificação de mensagens e, com objetos simulados, coleta de metadados, controles HTML, handlers Media Session e roteamento de comandos a abas/frames. Não substituem testes reais de Apple Events, capa, LRCLIB, bateria, extensão, login automático ou comportamento das janelas. Ainda faltam validação visual, Mac Intel físico e macOS mínimo.
 
 Referência: [permissão de automação da Apple](https://developer.apple.com/documentation/bundleresources/information-property-list/nsappleeventsusagedescription).
+
+
+## Mudanças da prévia 0.1.1
+
+- **Widget, Barra de menus ou Ambos**, em Preferências → Aparência e posição → Exibir em. O modo de barra de menus remove o widget da área de trabalho; mostra capa e título opcional, e abre controles, minutagem e bateria no menu.
+- **Modo compacto**, ativado por padrão nesta atualização, com layout Horizontal (300 × 96 pontos) ou Vertical (168 × 232 pontos). A largura não cresce com o título nesse modo. Use a seta para abrir/recolher os controles.
+- **Alça de arraste** no topo com cursor de mão aberta; arrastar transforma a posição em flutuante e salva as coordenadas. Capa e título continuam clicáveis, com cursor de mão e hover.
+- **Barra de progresso** com área de clique maior, tempo atual/duração, prévia estável ao arrastar e apenas um comando ao soltar. Setas esquerda/direita e VoiceOver ajustam em 5 segundos.
+- **Bateria de acessórios de áudio**, Bluetooth, HID/USB/receptores de 2,4 GHz com campos padronizados e UPS/USB. Leitura real do QCY H3 validada localmente; isso não valida modelos proprietários não presentes na máquina.
+- **Extensão por navegador**: a seleção do Brave não tenta modificar pastas do Edge ou Chrome. O app detecta execução em App Translocation e pede para mover o .app à pasta definitiva antes de conectar.
+
+**Atualizar:** encerre a versão antiga pelo menu MiniBar → Sair, extraia o novo ZIP, mova MiniBar.app para Aplicativos e abra por essa pasta. Não abra diretamente no ZIP ou em um caminho temporário. Depois selecione Brave em Navegadores e conecte a extensão novamente; recarregue a extensão e a aba de mídia.
+
+Diagnóstico local (apenas nomes e porcentagens, sem endereços Bluetooth): `MiniBar.app/Contents/MacOS/MiniBar --battery-diagnostic`.

@@ -56,18 +56,6 @@ func nativeArtwork(_ source:String)throws->NSImage? {
     let descriptor=try appleScript("tell application id \"com.apple.Music\" to return raw data of artwork 1 of current track")
     return NSImage(data:descriptor.data)
 }
-struct Battery:Identifiable {var name:String;var percent:Int;var id:String{name}}
-func batteries()throws->[Battery] {
-    let process=Process();process.executableURL=URL(fileURLWithPath:"/usr/sbin/ioreg");process.arguments=["-a","-r","-l","-c","IOHIDDevice"]
-    let pipe=Pipe();process.standardOutput=pipe;process.standardError=FileHandle.nullDevice;try process.run();let data=pipe.fileHandleForReading.readDataToEndOfFile();process.waitUntilExit()
-    guard process.terminationStatus==0 else{throw MediaError(message:"Bateria indisponível.")}
-    let root=try PropertyListSerialization.propertyList(from:data,options:[],format:nil);var result=[Battery]()
-    func walk(_ value:Any){if let array=value as? [Any]{array.forEach{walk($0)}}else if let row=value as? [String:Any]{
-        let raw=(row["BatteryPercent"] as? NSNumber) ?? (row["BatteryLevel"] as? NSNumber)
-        if let raw,(0...100).contains(raw.intValue){let name=(row["Product"] as? String) ?? (row["DeviceName"] as? String) ?? (row["IORegistryEntryName"] as? String) ?? "Dispositivo";if !result.contains(where:{$0.name==name}){result.append(Battery(name:name,percent:raw.intValue))}}
-        if let children=row["IORegistryEntryChildren"]{walk(children)}
-    }};walk(root);return result
-}
 struct BrowserCommand:Codable {var id:String=UUID().uuidString;var action:String;var position:Double=0;var tabID:Int?}
 func browserTrack()->Track? {
     guard let data=try? Data(contentsOf:support.appendingPathComponent("browser.json")),let track=try? JSONDecoder().decode(Track.self,from:data),Date().timeIntervalSince1970-track.updated<5 else{return nil};return track
