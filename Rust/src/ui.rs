@@ -27,6 +27,8 @@ use windows::{
 };
 const TRAY: u32 = WM_APP + 1;
 const SIZE_TOGGLE: i32 = 6;
+const SEEK_WIDTH: i32 = 324;
+const SEEK_HEIGHT: i32 = 64;
 thread_local! {static APP:RefCell<Option<Rc<RefCell<App>>>>=const{RefCell::new(None)};}
 #[derive(Clone, Default)]
 struct Boxes {
@@ -72,9 +74,25 @@ struct Overlay {
     scale: f64,
     dragging: bool,
     preview: i64,
+    pending_seek: Option<Instant>,
     source: String,
     title: String,
 }
+impl Overlay {
+    fn seek_edges(&self) -> (i32, i32) {
+        let inset = unit(18., self.scale).min(self.width / 3);
+        (inset, self.width - inset)
+    }
+
+    fn seek_hit(&self, x: i32, y: i32) -> bool {
+        self.kind == OverlayKind::Seek
+            && x >= unit(6., self.scale)
+            && x < self.width - unit(6., self.scale)
+            && y >= unit(28., self.scale)
+            && y < self.height - unit(4., self.scale)
+    }
+}
+
 pub struct App {
     root: HWND,
     views: Vec<View>,
@@ -154,6 +172,7 @@ pub fn run(
                 scale: 1.,
                 dragging: false,
                 preview: 0,
+                pending_seek: None,
                 source: String::new(),
                 title: String::new(),
             },
@@ -509,8 +528,8 @@ impl App {
             self.state.media.position = 118_000;
             self.state.media.playing = false;
             self.overlay.kind = OverlayKind::Seek;
-            self.overlay.width = 308;
-            self.overlay.height = 66;
+            self.overlay.width = SEEK_WIDTH;
+            self.overlay.height = SEEK_HEIGHT;
             self.overlay.scale = 1.;
             unsafe {
                 let _ = SetLayeredWindowAttributes(self.overlay.hwnd, COLORREF(0), 255, LWA_ALPHA);
@@ -519,8 +538,8 @@ impl App {
                     Some(HWND_NOTOPMOST),
                     -10000,
                     -9900,
-                    308,
-                    66,
+                    SEEK_WIDTH,
+                    SEEK_HEIGHT,
                     SWP_NOACTIVATE | SWP_SHOWWINDOW,
                 );
                 let _ = InvalidateRect(Some(self.overlay.hwnd), None, false);
@@ -1119,7 +1138,11 @@ impl App {
             let _ = ShowWindow(self.overlay.hwnd, SW_HIDE);
         }
         self.overlay.kind = OverlayKind::None;
-        self.overlay.dragging = false;
+        if std::mem::take(&mut self.overlay.dragging) {
+            unsafe {
+                let _ = ReleaseCapture();
+            }
+        }
     }
     fn show_overlay(&mut self, index: usize, kind: OverlayKind) {
         unsafe {
@@ -1127,8 +1150,8 @@ impl App {
             let scale = v.scale;
             let (width, height) = if kind == OverlayKind::Seek {
                 (
-                    unit(308., scale).min(v.display.bounds.width()),
-                    unit(66., scale),
+                    unit(f64::from(SEEK_WIDTH), scale).min(v.display.bounds.width()),
+                    unit(f64::from(SEEK_HEIGHT), scale),
                 )
             } else if let OverlayKind::Text(text) = &kind {
                 (paint::tooltip_line_width(text, scale), unit(34., scale))
@@ -1149,6 +1172,7 @@ impl App {
                 || self.overlay.source != self.state.media.source
                 || self.overlay.title != self.state.media.title
             {
+                self.overlay.pending_seek = None;
                 self.overlay.preview = self.state.media.position_now();
                 self.overlay.source = self.state.media.source.clone();
                 self.overlay.title = self.state.media.title.clone();
@@ -1183,6 +1207,20 @@ impl App {
         }
     }
     fn update_overlay(&mut self) {
+        let media = &self.state.media;
+        if self.overlay.kind == OverlayKind::Seek
+            && (!media.seek
+                || self.overlay.source != media.source
+                || self.overlay.title != media.title)
+        {
+            self.hide_overlay();
+        }
+        if self.overlay.pending_seek.is_some_and(|sent| {
+            sent.elapsed() >= Duration::from_millis(900)
+                || self.state.media.position_now().abs_diff(self.overlay.preview) < 750
+        }) {
+            self.overlay.pending_seek = None;
+        }
         if self.press.is_some()
             || (self.overlay.kind != OverlayKind::None
                 && !self
@@ -1351,77 +1389,57 @@ impl App {
                     false,
                 ),
                 OverlayKind::Seek => {
-                    let left = unit(20., o.scale);
-                    let right = o.width - left;
-                    let y = unit(18., o.scale);
-                    let h = unit(4., o.scale);
-                    let value = if o.dragging {
+                    let (left, right) = o.seek_edges();
+                    let center = unit(42., o.scale);
+                    let rail_height = unit(if o.dragging { 8. } else { 6. }, o.scale);
+                    let rail = Rect {
+                        left,
+                        right,
+                        top: center - rail_height / 2,
+                        bottom: center - rail_height / 2 + rail_height,
+                    };
+                    let duration = self.state.media.duration.max(1);
+                    let value = if o.dragging || o.pending_seek.is_some() {
                         o.preview
                     } else {
                         self.state.media.position_now()
+                    }
+                    .clamp(0, duration);
+                    let thumb = left
+                        + ((right - left) as f64 * value as f64 / duration as f64).round() as i32;
+                    let track = theme::mix(t.surface, t.text, 0.24);
+                    c.round(rail, track, track, rail_height);
+                    if thumb > left {
+                        c.round(Rect { right: thumb, ..rail }, t.accent, t.accent, rail_height);
+                    }
+                    let radius = unit(if o.dragging { 8. } else { 6. }, o.scale);
+                    c.round(
+                        Rect {
+                            left: thumb - radius,
+                            right: thumb + radius,
+                            top: center - radius,
+                            bottom: center + radius,
+                        },
+                        t.text,
+                        if o.dragging { t.accent } else { t.border },
+                        radius * 2,
+                    );
+                    let elapsed = Rect {
+                        left,
+                        top: unit(8., o.scale),
+                        right: o.width / 2,
+                        bottom: unit(29., o.scale),
                     };
-                    let max = self.state.media.duration.max(1);
-                    c.round(
-                        Rect {
-                            left,
-                            top: y,
-                            right,
-                            bottom: y + h,
-                        },
-                        theme::mix(t.surface, t.text, 0.80),
-                        theme::mix(t.surface, t.text, 0.80),
-                        h,
-                    );
-                    let end = left
-                        + ((right - left) as f64 * (value as f64 / max as f64).clamp(0., 1.))
-                            as i32;
-                    c.round(
-                        Rect {
-                            left,
-                            top: y,
-                            right: end.max(left + 1),
-                            bottom: y + h,
-                        },
-                        t.text,
-                        t.text,
-                        h,
-                    );
-                    c.round(
-                        Rect {
-                            left: end - unit(6., o.scale),
-                            right: end + unit(6., o.scale),
-                            top: y + h / 2 - unit(11., o.scale),
-                            bottom: y + h / 2 + unit(11., o.scale),
-                        },
-                        t.text,
-                        t.border,
-                        unit(2., o.scale),
-                    );
+                    c.text(elapsed, &crate::model::time(value), 12., t.text, true, false, false);
+                    let total = crate::model::time(duration);
                     c.text(
                         Rect {
-                            left,
-                            top: unit(31., o.scale),
-                            right: o.width / 2,
-                            bottom: o.height - unit(6., o.scale),
-                        },
-                        &crate::model::time(value),
-                        11.,
-                        t.text,
-                        false,
-                        false,
-                        false,
-                    );
-                    c.text(
-                        Rect {
-                            left: right
-                                - paint::measure_plain(&crate::model::time(max), 11., o.scale)
-                                - unit(2., o.scale),
-                            top: unit(31., o.scale),
+                            left: right - paint::measure_plain(&total, 12., o.scale) - unit(2., o.scale),
                             right,
-                            bottom: o.height - unit(6., o.scale),
+                            ..elapsed
                         },
-                        &crate::model::time(max),
-                        11.,
+                        &total,
+                        12.,
                         t.detail,
                         false,
                         false,
@@ -1433,10 +1451,9 @@ impl App {
         });
     }
     fn seek_preview(&mut self, x: i32) {
-        let edge = unit(20., self.overlay.scale);
-        let fraction =
-            ((x - edge) as f64 / (self.overlay.width - 2 * edge).max(1) as f64).clamp(0., 1.);
-        self.overlay.preview = (fraction * self.state.media.duration as f64) as i64;
+        let (left, right) = self.overlay.seek_edges();
+        let fraction = ((x - left) as f64 / (right - left).max(1) as f64).clamp(0., 1.);
+        self.overlay.preview = (fraction * self.state.media.duration as f64).round() as i64;
         unsafe {
             let _ = InvalidateRect(Some(self.overlay.hwnd), None, false);
         }
@@ -1547,13 +1564,18 @@ impl App {
                         return Some(LRESULT(0));
                     }
                     WM_MOUSEMOVE => {
-                        let (x, _) = point(lp);
+                        let (x, y) = point(lp);
+                        let hand = self.overlay.dragging || self.overlay.seek_hit(x, y);
+                        if let Ok(cursor) = LoadCursorW(None, if hand { IDC_HAND } else { IDC_ARROW }) {
+                            SetCursor(Some(cursor));
+                        }
                         if self.overlay.dragging {
                             self.seek_preview(x);
                         }
                         return Some(LRESULT(0));
                     }
-                    WM_LBUTTONDOWN if self.overlay.kind == OverlayKind::Seek => {
+                    WM_LBUTTONDOWN if self.overlay.seek_hit(point(lp).0, point(lp).1) => {
+                        self.overlay.pending_seek = None;
                         self.overlay.dragging = true;
                         SetCapture(hwnd);
                         self.seek_preview(point(lp).0);
@@ -1563,15 +1585,22 @@ impl App {
                         self.seek_preview(point(lp).0);
                         self.overlay.dragging = false;
                         let _ = ReleaseCapture();
-                        let _ = self.commands.try_send(Command::Seek {
-                            source: self.overlay.source.clone(),
-                            title: self.overlay.title.clone(),
-                            ms: self.overlay.preview,
-                        });
+                        if self
+                            .commands
+                            .try_send(Command::Seek {
+                                source: self.overlay.source.clone(),
+                                title: self.overlay.title.clone(),
+                                ms: self.overlay.preview,
+                            })
+                            .is_ok()
+                        {
+                            self.overlay.pending_seek = Some(Instant::now());
+                        }
                         return Some(LRESULT(0));
                     }
                     WM_CAPTURECHANGED => {
                         self.overlay.dragging = false;
+                        let _ = InvalidateRect(Some(hwnd), None, false);
                         return Some(LRESULT(0));
                     }
                     _ => {}
