@@ -1,4 +1,4 @@
-# MiniBar para macOS — prévia 0.1.2
+# MiniBar para macOS — prévia 0.1.3
 
 Widget nativo SwiftUI/AppKit, com um pacote universal `arm64` (chips M) + `x86_64` (Intel), para **macOS 14 Sonoma ou superior**. A implementação busca os recursos da edição Windows; as integrações e o comportamento ainda precisam de validação real. **Esta prévia não deve ser tratada como uma versão estável com paridade total.**
 
@@ -84,3 +84,18 @@ Diagnóstico local (apenas nomes e porcentagens, sem endereços Bluetooth): `Min
 - Expandir/recolher redimensiona a mesma janela e mantém o canto superior direito ancorado; o botão deixa de trocar de lugar durante a interação.
 - Botão com área de clique de 28 × 22 pontos, cursor de mão, hover e descrição acessível.
 - Posição salva por âncora superior direita e recuperada dentro da área útil, inclusive depois de mudanças de monitor.
+
+
+## Mudanças da prévia 0.1.3
+
+- Corrigida a sobreposição de capas retangulares (por exemplo, miniaturas de YouTube) sobre o título no horizontal, compacto e padrão. A imagem é recortada dentro do seu quadrado de 48 pontos antes de compor a linha.
+- Intervalo de 14 pontos entre os blocos da capa e do texto. Os controles mantêm seu espaço e títulos longos usam reticências.
+- O layout vertical mantém seus tamanhos e alinhamento.
+- Regressão visual com imagens 16:9 e títulos longos nos dois tamanhos horizontais; o renderizador verifica que a cor da capa não ultrapassa a região reservada à imagem.
+
+
+### Dispositivos na prévia 0.1.3
+
+- Ícones de fone, teclado, mouse, controle, caixa de som e outros, classificados pelos metadados Bluetooth/HID. O nome completo e o estado aparecem ao passar o cursor; a porcentagem fica junto do ícone. Sem leitura, aparece um traço, sem fingir bateria zero.
+- Todos os dispositivos visíveis são exibidos, sem “+1”. A lista quebra em linhas no horizontal e vertical; a janela cresce se necessário.
+- Consulta rápida a cada 3 segundos, independente da mídia e do relatório detalhado. Eventos de conexão/desconexão Bluetooth e energia solicitam atualização imediata. HID Feature e relatório completo são consultados em segundo plano; resultados antigos são descartados para aparelhos que saíram da lista conectada.

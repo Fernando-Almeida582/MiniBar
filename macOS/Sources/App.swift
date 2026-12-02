@@ -5,7 +5,7 @@ import ServiceManagement
 @main struct MiniBarApp {
     static func main(){
         if CommandLine.arguments.contains("--browser-host"){do{try browserHost()}catch{fputs("\(error)\n",stderr)};return}
-        if CommandLine.arguments.contains("--battery-diagnostic"){do{for device in try batteries(){print(device.label)}}catch{fputs("\(error)\n",stderr);exit(1)};return}
+        if CommandLine.arguments.contains("--battery-diagnostic"){do{let start=Date();let fast=try fastBatteries();for device in fast{print("\(device.symbol): \(device.label)")};print(String(format:"Consulta rápida: %.3f s",Date().timeIntervalSince(start)));for device in visibleBatteries(fast:fast,details:detailedBatteries()){print("Completa • \(device.symbol): \(device.label)")}}catch{fputs("\(error)\n",stderr);exit(1)};return}
         if let index=CommandLine.arguments.firstIndex(of:"--render-previews"),CommandLine.arguments.count>index+1{do{_ = NSApplication.shared;try renderWidgetPreviews(to:URL(fileURLWithPath:CommandLine.arguments[index+1]));return}catch{fputs("\(error)\n",stderr);exit(1)}}
         if CommandLine.arguments.contains("--test-widget-window"){do{_ = NSApplication.shared;try verifyWidgetWindowReuse();print("Janela preservada em 20 alternâncias: OK");return}catch{fputs("\(error)\n",stderr);exit(1)}}
         if CommandLine.arguments.contains("--self-test"){do{try selfTest();print("MiniBar: letras, temas e protocolo OK")}catch{fputs("\(error)\n",stderr);exit(1)};return}
@@ -35,7 +35,7 @@ import ServiceManagement
         let previous=panels
         var next=[NSPanel]()
         for (index,screen) in screens.enumerated(){
-            let size=widgetSize(vertical:player.layout=="Vertical",compact:player.compact,expanded:player.expanded,titleWidth:player.expandedWidth,availableWidth:screen.visibleFrame.width)
+            let size=widgetSize(vertical:player.layout=="Vertical",compact:player.compact,expanded:player.expanded,titleWidth:player.expandedWidth,availableWidth:screen.visibleFrame.width,batteryCount:player.battery.count,showBattery:player.showBattery)
             let panel:NSPanel
             let reused=index<previous.count
             if reused{panel=previous[index]}
@@ -74,12 +74,7 @@ import ServiceManagement
     }
     func resize(_ width:CGFloat){
         guard player.layout=="Horizontal",!player.compact else{return}
-        for panel in panels{guard let screen=panel.screen else{continue};var frame=panel.frame
-            frame.size.width=min(width,max(240,screen.visibleFrame.width-28))
-            if player.placement=="Fixo à direita"{frame.origin.x=screen.visibleFrame.maxX-frame.width-14}
-            else{frame.origin.x=min(frame.origin.x,screen.visibleFrame.maxX-frame.width-14)}
-            panel.setFrame(frame,display:true)
-        }
+        rebuild() // Width changes may alter the number of device rows as well as the width.
     }
     @objc func show(){if player.presentation=="Barra de menus"{player.presentation="Ambos"};panels.forEach{$0.orderFrontRegardless()}}
     func updateStatusItem(){
@@ -104,6 +99,7 @@ import ServiceManagement
         settings?.makeKeyAndOrderFront(nil);NSApp.activate(ignoringOtherApps:true)
     }
     @objc func quit(){NSApp.terminate(nil)}
+    func applicationWillTerminate(_ notification:Notification){player.stop()}
     func visibility(){
         updateStatusItem();guard !offscreenValidation else{return}
         guard player.placement != "Flutuante",player.hideFullscreen else{for panel in panels where !panel.isVisible{panel.orderFrontRegardless()};return}
@@ -129,7 +125,7 @@ extension AppDelegate:NSMenuDelegate {
             let item=menu.addItem(withTitle:title,action:selector,keyEquivalent:"");item.target=self
         }
         menu.addItem(.separator())
-        if player.showBattery{for device in player.battery{menu.addItem(withTitle:device.label,action:nil,keyEquivalent:"")};menu.addItem(.separator())}
+        if player.showBattery{for device in player.battery{let item=menu.addItem(withTitle:device.label,action:nil,keyEquivalent:"");item.image=NSImage(systemSymbolName:device.symbol,accessibilityDescription:device.name)};menu.addItem(.separator())}
         for (title,selector,key) in [("Mostrar widget",#selector(show),""),("Preferências…",#selector(preferences),","),("Associar letra .lrc…",#selector(importLyrics),""),("Sair",#selector(quit),"q")] {let item=menu.addItem(withTitle:title,action:selector,keyEquivalent:key);item.target=self}
     }
 }
@@ -146,7 +142,7 @@ struct Widget:View {
                 if p.compact{ExpandControl(expanded:p.expanded,accent:rgb(theme.accent)){p.expanded.toggle()}}
             }
             if p.layout=="Vertical"{art.frame(width:p.compact ? 124:110,height:p.compact ? 124:110);labels;if !p.compact || p.expanded{controls}}
-            else{HStack(spacing:10){art.frame(width:48,height:48);labels;if !p.compact || p.expanded{controls}}}
+            else{HStack(spacing:14){art.frame(width:48,height:48).fixedSize();labels.frame(minWidth:0,maxWidth:.infinity);if !p.compact || p.expanded{controls.fixedSize()}}}
             if !p.compact || p.expanded {
                 if p.track.duration>0{SeekBar().environmentObject(p)}
                 if p.showBattery{batterySummary}
@@ -157,13 +153,10 @@ struct Widget:View {
         .contextMenu{Button("Abrir origem"){p.command("open")};Button(p.compact ? "Tamanho padrão":"Tamanho compacto"){p.compact.toggle()};Button("Somente na barra de menus"){p.presentation="Barra de menus"};Button("Preferências…"){(NSApp.delegate as? AppDelegate)?.preferences()};Divider();Button("Sair"){NSApp.terminate(nil)}}
     }
     var batterySummary:some View {
-        HStack(spacing:5){
-            if let first=p.battery.first{Image(systemName:first.symbol);Text(first.label).lineLimit(1);if p.battery.count>1{Text("+\(p.battery.count-1)")}}
-            else{Image(systemName:"battery.0percent");Text(p.batteryStatus).lineLimit(1)}
-        }.font(.caption2).opacity(0.8).help(p.battery.map(\.label).joined(separator:"\n"))
+        DeviceBatteryGrid(devices:p.battery,status:p.batteryStatus)
     }
     var art:some View{MediaLink(enabled:!p.track.source.isEmpty,accent:rgb(theme.accent),action:{p.command("open")}){
-        Group{if let image=p.artwork{Image(nsImage:image).resizable().scaledToFill()}else{Image(systemName:"music.note").resizable().scaledToFit().padding(12)}}.clipShape(RoundedRectangle(cornerRadius:9))
+        Group{if let image=p.artwork{Image(nsImage:image).resizable().scaledToFill()}else{Image(systemName:"music.note").resizable().scaledToFit().padding(12)}}.frame(width:p.layout=="Vertical" ? (p.compact ? 124:110):48,height:p.layout=="Vertical" ? (p.compact ? 124:110):48).clipped().clipShape(RoundedRectangle(cornerRadius:9))
     }.help("Abrir \(p.track.source)")}
     var labels:some View{MediaLink(enabled:!p.track.source.isEmpty,accent:rgb(theme.accent),action:{p.command("open")}){
         VStack(alignment:p.layout=="Vertical" ? .center:.leading,spacing:4){Text(p.showLyrics && !p.lyric.isEmpty ? p.lyric:(p.track.title.isEmpty ? "MiniBar":p.track.title)).font(.system(size:p.compact ? 12:14,weight:.semibold)).lineLimit(p.layout=="Vertical" && p.compact ? 2:1).multilineTextAlignment(p.layout=="Vertical" ? .center:.leading).fixedSize(horizontal:false,vertical:p.layout=="Vertical")

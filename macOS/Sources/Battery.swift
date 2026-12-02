@@ -2,17 +2,56 @@ import Foundation
 import IOKit
 import IOKit.hid
 import IOKit.ps
+import IOBluetooth
 
+enum DeviceKind:String,Equatable {
+    case unknown,headphones,keyboard,mouse,gameController,speaker,microphone,phone,watch,computer,powerSupply
+    var symbol:String {switch self {
+        case .headphones:return "headphones";case .keyboard:return "keyboard";case .mouse:return "computermouse"
+        case .gameController:return "gamecontroller";case .speaker:return "speaker.wave.2.fill";case .microphone:return "mic"
+        case .phone:return "iphone";case .watch:return "applewatch";case .computer:return "laptopcomputer"
+        case .powerSupply:return "powerplug";case .unknown:return "externaldrive"
+    }}
+    static func infer(_ hint:String)->DeviceKind {
+        let s=hint.folding(options:[.caseInsensitive,.diacriticInsensitive],locale:Locale(identifier:"en_US_POSIX"))
+        if ["keyboard","teclado","keychron","key309"].contains(where:s.contains){return .keyboard}
+        if ["headphone","headset","earbud","airpod","fone"].contains(where:s.contains){return .headphones}
+        if ["mouse","trackpad","pointing"].contains(where:s.contains){return .mouse}
+        if ["gamepad","joystick","controller"].contains(where:s.contains){return .gameController}
+        if ["speaker","loudspeaker","caixa de som"].contains(where:s.contains){return .speaker}
+        if ["microphone","microfone"].contains(where:s.contains){return .microphone}
+        if ["iphone","phone","smartphone"].contains(where:s.contains){return .phone}
+        if ["watch","relogio"].contains(where:s.contains){return .watch}
+        return .unknown
+    }
+    static func bluetooth(_ cod:UInt32)->DeviceKind {
+        let major=(cod>>8)&31,minor=(cod>>2)&63
+        switch major {
+        case 1:return .computer
+        case 2:return .phone
+        case 4:switch minor{case 4:return .microphone;case 5:return .speaker;default:return .headphones}
+        case 5:if minor&16 != 0{return .keyboard};if minor&32 != 0{return .mouse};if [1,2].contains(minor&15){return .gameController};return .unknown
+        case 7:return .watch
+        default:return .unknown
+        }
+    }
+    static func hid(page:Int,usage:Int)->DeviceKind {
+        guard page==1 else{return .unknown}
+        switch usage{case 2:return .mouse;case 4,5:return .gameController;case 6,7:return .keyboard;default:return .unknown}
+    }
+}
 struct Battery:Identifiable,Equatable {
     var name:String
     var percent:Int?
     var transport:String = ""
-    var id:String { name.folding(options:[.caseInsensitive,.diacriticInsensitive],locale:Locale(identifier:"en_US_POSIX")) }
+    var kind:DeviceKind = .unknown
+    var parentName:String? = nil
+    var id:String { Self.key(name) }
+    var connectionKey:String { Self.key(parentName ?? name) }
+    static func key(_ name:String)->String{name.folding(options:[.caseInsensitive,.diacriticInsensitive],locale:Locale(identifier:"en_US_POSIX")).trimmingCharacters(in:.whitespacesAndNewlines)}
     var label:String { percent.map{"\(name) \($0)%"} ?? "\(name) — bateria indisponível" }
-    var symbol:String {
-        guard let percent else{return "battery.0percent"}
-        switch percent {case 0..<15:return "battery.0percent";case 15..<40:return "battery.25percent";case 40..<65:return "battery.50percent";case 65..<90:return "battery.75percent";default:return "battery.100percent"}
-    }
+    var shortValue:String {percent.map{"\($0)%"} ?? "—"}
+    var symbol:String {(kind == .unknown ? DeviceKind.infer(name):kind).symbol}
 }
 func batteryPercent(_ value:Any?)->Int? {
     if let value=value as? NSNumber,CFGetTypeID(value) != CFBooleanGetTypeID(){let n=value.doubleValue;return n.isFinite && n>=0 && n<=100 ? Int(n.rounded()):nil}
@@ -24,7 +63,11 @@ func batteryPercent(_ value:Any?)->Int? {
 func mergedBatteries(_ groups:[[Battery]])->[Battery] {
     var result=[Battery]()
     for group in groups{for candidate in group where !candidate.name.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty {
-        if let i=result.firstIndex(where:{$0.id==candidate.id}) {if result[i].percent==nil,candidate.percent != nil{result[i]=candidate}}
+        if let i=result.firstIndex(where:{$0.id==candidate.id}) {
+            if result[i].percent==nil,candidate.percent != nil{result[i].percent=candidate.percent}
+            if result[i].kind == .unknown,candidate.kind != .unknown{result[i].kind=candidate.kind}
+            if result[i].parentName==nil{result[i].parentName=candidate.parentName}
+        }
         else{result.append(candidate)}
     }};return result.sorted{$0.name.localizedStandardCompare($1.name) == .orderedAscending}
 }
@@ -50,11 +93,12 @@ func parseBluetoothPower(_ root:Any)->[Battery] {
         guard let connected=controller["device_connected"] as? [[String:Any]] else{continue}
         for entry in connected {for (name,raw) in entry {
             guard let props=raw as? [String:Any]else{continue}
+            let kind=DeviceKind.infer((props["device_minorType"] as? String ?? "")+" "+name)
             var readings=[Battery]()
             for (key,suffix) in [("device_batteryLevelMain",""),("device_batteryLevel",""),("device_batteryLevelLeft"," E"),("device_batteryLevelRight"," D"),("device_batteryLevelCase"," estojo")] {
-                if let percent=batteryPercent(props[key]){readings.append(Battery(name:name+suffix,percent:percent,transport:"Bluetooth"))}
+                if let percent=batteryPercent(props[key]){readings.append(Battery(name:name+suffix,percent:percent,transport:"Bluetooth",kind:kind,parentName:name))}
             }
-            result+=readings.isEmpty ? [Battery(name:name,percent:nil,transport:"Bluetooth")]:readings
+            result+=readings.isEmpty ? [Battery(name:name,percent:nil,transport:"Bluetooth",kind:kind)]:readings
         }}
     };return mergedBatteries([result])
 }
@@ -83,7 +127,8 @@ func registryBatteries()->[Battery] {
             let percent=batteryPercent(props["BatteryPercent"]) ?? batteryPercent(props["BatteryLevel"]) ?? batteryPercent(nested["BatteryPercent"])
             guard percent != nil else{continue}
             let name=(props["Product"] as? String) ?? (props["DeviceName"] as? String) ?? (nested["Product"] as? String) ?? "Dispositivo HID"
-            results.append(Battery(name:name,percent:percent,transport:props["Transport"] as? String ?? "HID/USB"))
+            let kind=DeviceKind.hid(page:props["PrimaryUsagePage"] as? Int ?? 0,usage:props["PrimaryUsage"] as? Int ?? 0)
+            results.append(Battery(name:name,percent:percent,transport:props["Transport"] as? String ?? "HID/USB",kind:kind))
         }
     };return results
 }
@@ -91,7 +136,7 @@ func normalizeHIDBattery(_ raw:Int,_ min:Int,_ max:Int)->Int? {
     guard min>=0,max>min,raw>=min,raw<=max else{return nil};return Int((Double(raw-min)*100/Double(max-min)).rounded())
 }
 // Only standard battery Feature elements are read. No output report, input callback or proprietary command.
-func hidFeatureBatteries()->[Battery] {
+func hidFeatureBatteries(readValues:Bool=true)->[Battery] {
     let manager=IOHIDManagerCreate(kCFAllocatorDefault,IOOptionBits(kIOHIDOptionsTypeNone))
     IOHIDManagerSetDeviceMatching(manager,nil)
     guard let devices=IOHIDManagerCopyDevices(manager) as? Set<IOHIDDevice>else{return []}
@@ -106,7 +151,7 @@ func hidFeatureBatteries()->[Battery] {
         let name=IOHIDDeviceGetProperty(device,kIOHIDProductKey as CFString) as? String ?? "Dispositivo HID"
         let transport=IOHIDDeviceGetProperty(device,kIOHIDTransportKey as CFString) as? String ?? "USB/2,4 GHz"
         var percent:Int?
-        if IOHIDDeviceOpen(device,IOOptionBits(kIOHIDOptionsTypeNone))==kIOReturnSuccess {
+        if readValues && IOHIDDeviceOpen(device,IOOptionBits(kIOHIDOptionsTypeNone))==kIOReturnSuccess {
             defer{IOHIDDeviceClose(device,IOOptionBits(kIOHIDOptionsTypeNone))}
             for element in batteryElements {
                 let min=IOHIDElementGetLogicalMin(element),max=IOHIDElementGetLogicalMax(element)
@@ -115,7 +160,8 @@ func hidFeatureBatteries()->[Battery] {
                 if IOHIDDeviceGetValue(device,element,value)==kIOReturnSuccess,let normalized=normalizeHIDBattery(IOHIDValueGetIntegerValue(value.pointee.takeUnretainedValue()),min,max){percent=normalized;break}
             }
         }
-        result.append(Battery(name:name,percent:percent,transport:transport))
+        let kind=DeviceKind.hid(page:IOHIDDeviceGetProperty(device,kIOHIDPrimaryUsagePageKey as CFString) as? Int ?? 0,usage:IOHIDDeviceGetProperty(device,kIOHIDPrimaryUsageKey as CFString) as? Int ?? 0)
+        result.append(Battery(name:name,percent:percent,transport:transport,kind:kind))
     };return result
 }
 func externalPowerBatteries()->[Battery] {
@@ -124,15 +170,33 @@ func externalPowerBatteries()->[Battery] {
         guard let props=IOPSGetPowerSourceDescription(info,source)?.takeUnretainedValue() as? [String:Any],props[kIOPSTypeKey] as? String != kIOPSInternalBatteryType,props[kIOPSIsPresentKey] as? Bool != false,let name=props[kIOPSNameKey] as? String else{return nil}
         var percent:Int?
         if let current=props[kIOPSCurrentCapacityKey] as? Int,let max=props[kIOPSMaxCapacityKey] as? Int {percent=normalizeHIDBattery(current,0,max)}
-        return Battery(name:name,percent:percent,transport:"UPS/USB")
+        return Battery(name:name,percent:percent,transport:"UPS/USB",kind:.powerSupply)
     }
 }
-func batteries()throws->[Battery] {
-    var groups=[[Battery]]();var successfulSource=false
-    if let data=try? batteryCommand("/usr/bin/pmset",["-g","accps"]),let text=String(data:data,encoding:.utf8){successfulSource=true;groups.append(parseAccessoryPower(text))}
-    groups.append(registryBatteries());groups.append(hidFeatureBatteries());groups.append(externalPowerBatteries())
-    if let data=try? batteryCommand("/usr/sbin/system_profiler",["SPBluetoothDataType","-json"],timeout:12),let root=try? JSONSerialization.jsonObject(with:data){successfulSource=true;groups.append(parseBluetoothPower(root))}
+func bluetoothDevices()->[IOBluetoothDevice] {(IOBluetoothDevice.pairedDevices() as? [IOBluetoothDevice]) ?? []}
+func connectedBluetoothBatteries()->[Battery] {
+    bluetoothDevices().filter{$0.isConnected()}.compactMap{device in
+        guard let name=device.name,!name.isEmpty else{return nil}
+        return Battery(name:name,percent:nil,transport:"Bluetooth",kind:DeviceKind.bluetooth(device.classOfDevice))
+    }
+}
+func fastBatteries()throws->[Battery] {
+    var groups=[[Battery]]();var readable=false
+    if let data=try? batteryCommand("/usr/bin/pmset",["-g","accps"],timeout:3),let text=String(data:data,encoding:.utf8){readable=true;groups.append(parseAccessoryPower(text))}
+    groups.append(registryBatteries());groups.append(externalPowerBatteries());groups.append(connectedBluetoothBatteries());groups.append(hidFeatureBatteries(readValues:false))
     let result=mergedBatteries(groups)
-    guard successfulSource || !result.isEmpty else{throw MediaError(message:"Bateria indisponível: não foi possível consultar os dispositivos.")}
+    guard readable || !result.isEmpty else{throw MediaError(message:"Consulta rápida de bateria indisponível.")}
     return result
 }
+func detailedBatteries()->[Battery] {
+    var groups=[hidFeatureBatteries()]
+    if let data=try? batteryCommand("/usr/sbin/system_profiler",["SPBluetoothDataType","-json"],timeout:12),let root=try? JSONSerialization.jsonObject(with:data){groups.append(parseBluetoothPower(root))}
+    return mergedBatteries(groups)
+}
+func visibleBatteries(fast:[Battery],details:[Battery])->[Battery] {
+    let connected=Set(fast.map(\.connectionKey))
+    let currentDetails=details.filter{connected.contains($0.connectionKey)}
+    let splitParents=Set(currentDetails.filter{$0.parentName != nil && $0.id != $0.connectionKey}.map(\.connectionKey))
+    return mergedBatteries([fast,currentDetails]).filter{$0.percent != nil || !splitParents.contains($0.id)}
+}
+func batteries()throws->[Battery] {let fast=try fastBatteries();return visibleBatteries(fast:fast,details:detailedBatteries())}

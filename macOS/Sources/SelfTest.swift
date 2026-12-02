@@ -51,4 +51,16 @@ func selfTest()throws {
         for _ in 0..<20{player.expanded.toggle()}
         try check(layouts==20 && player.expanded,"Vinte alternâncias consecutivas são processadas")
     }
+    try check(DeviceKind.bluetooth(0x0540) == .keyboard && DeviceKind.bluetooth(0x0580) == .mouse && DeviceKind.bluetooth(0x0418) == .headphones,"Classificação Bluetooth: teclado, mouse e fone")
+    try check(DeviceKind.hid(page:1,usage:6) == .keyboard && DeviceKind.hid(page:1,usage:5) == .gameController,"Ícones HID por tipo")
+    let enriched=mergedBatteries([[Battery(name:"Headset Teste",percent:50)],[Battery(name:"Headset Teste",percent:nil,transport:"Bluetooth",kind:.headphones)]])
+    try check(enriched[0].symbol=="headphones" && enriched[0].percent==50,"Metadados enriquecem o ícone sem apagar a bateria")
+    let stale=[Battery(name:"Fone desconectado",percent:70,transport:"Bluetooth",kind:.headphones),Battery(name:"Mouse removido",percent:80,transport:"USB",kind:.mouse)]
+    try check(visibleBatteries(fast:[],details:stale).isEmpty,"Cache detalhado não mantém aparelhos desconectados")
+    let active=[Battery(name:"Teclado",percent:nil,transport:"Bluetooth",kind:.keyboard),Battery(name:"Headset Teste",percent:50,kind:.headphones)]
+    try check(visibleBatteries(fast:active,details:[]).count==2 && active[0].shortValue=="—","Todos os aparelhos são mostrados; leitura ausente não vira zero")
+    try check(batteryGridRows(count:2,contentWidth:148)==1 && batteryGridRows(count:6,contentWidth:148)==3,"Dispositivos quebram em linhas sem contador +1")
+    let two=widgetSize(vertical:true,compact:true,expanded:true,titleWidth:470,availableWidth:1920,batteryCount:2)
+    let six=widgetSize(vertical:true,compact:true,expanded:true,titleWidth:470,availableWidth:1920,batteryCount:6)
+    try check(six.height==two.height+56,"Janela cresce para acomodar todos os dispositivos")
 }

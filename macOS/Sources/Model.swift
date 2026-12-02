@@ -6,7 +6,7 @@ import ServiceManagement
     @Published var track=Track()
     @Published var artwork:NSImage?
     @Published var lines=[LyricLine]()
-    @Published var battery=[Battery]()
+    @Published var battery=[Battery](){didSet{if oldValue.count != battery.count{onLayout?()}}}
     @Published var batteryStatus="Consultando dispositivos…"
     @Published var error=""
     @Published var compact:Bool {didSet{defaults.set(compact,forKey:"compact");onLayout?()}}
@@ -20,7 +20,7 @@ import ServiceManagement
     @Published var multiple:Bool {didSet{defaults.set(multiple,forKey:"multiple");onLayout?()}}
     @Published var behind:Bool {didSet{defaults.set(behind,forKey:"behind");onLayout?()}}
     @Published var hideFullscreen:Bool {didSet{defaults.set(hideFullscreen,forKey:"hideFullscreen")}}
-    @Published var showBattery:Bool {didSet{defaults.set(showBattery,forKey:"showBattery");if showBattery{refreshBatteries()}}}
+    @Published var showBattery:Bool {didSet{defaults.set(showBattery,forKey:"showBattery");if showBattery{refreshBatteries()};onLayout?()}}
     @Published var showLyrics:Bool {didSet{defaults.set(showLyrics,forKey:"showLyrics");loadLyrics()}}
     @Published var onlineLyrics:Bool {didSet{defaults.set(onlineLyrics,forKey:"onlineLyrics");loadLyrics()}}
     @Published var loginEnabled=false
@@ -29,7 +29,11 @@ import ServiceManagement
     let defaults:UserDefaults
     let queue=DispatchQueue(label:"br.com.fhcalmeida.minibar.media",qos:.utility)
     let batteryQueue=DispatchQueue(label:"br.com.fhcalmeida.minibar.battery",qos:.utility)
-    var pollingBattery=false
+    @Published var pollingBattery=false
+    let detailsQueue=DispatchQueue(label:"br.com.fhcalmeida.minibar.battery-details",qos:.background)
+    var fastBatteryCache=[Battery]();var detailsBatteryCache=[Battery]()
+    var lastDetails=Date.distantPast;var pollingDetails=false;var pendingBatteryRefresh=false;var pendingDetails=false
+    var batteryTimer:Timer?;var deviceObserver:DeviceObserver?
     var timer:Timer?;var polling=false;var ticks=0;var onLayout:(()->Void)?;var onVisibility:(()->Void)?
     var lyricsTask:Task<Void,Never>?
     init(defaults:UserDefaults = .standard){
@@ -44,12 +48,17 @@ import ServiceManagement
         guard placement != "Flutuante" else{return}
         let layoutAction=onLayout;onLayout=nil;placement="Flutuante";onLayout=layoutAction
     }
-    func start(){tick();timer=Timer.scheduledTimer(withTimeInterval:1,repeats:true){[weak self]_ in Task{@MainActor in self?.tick()}}}
+    func start(){
+        let observer=DeviceObserver();observer.onChange={[weak self] in self?.refreshBatteries(forceDetails:true)};observer.start();deviceObserver=observer
+        refreshBatteries(forceDetails:true);tick()
+        timer=Timer.scheduledTimer(withTimeInterval:1,repeats:true){[weak self]_ in Task{@MainActor in self?.tick()}}
+        batteryTimer=Timer.scheduledTimer(withTimeInterval:3,repeats:true){[weak self]_ in Task{@MainActor in self?.refreshBatteries()}}
+    }
+    func stop(){timer?.invalidate();batteryTimer?.invalidate();deviceObserver?.stop();deviceObserver=nil}
     var lyric:String{lines.last(where:{$0.time<=track.position})?.text ?? ""}
     var selectedTheme:Theme{Theme.all.first(where:{$0.name==theme}) ?? Theme.all[1]}
     func tick(){
         onVisibility?();guard !polling else{return};polling=true;ticks+=1
-        if showBattery && ticks%30==1{refreshBatteries()}
         let source=self.source;let oldKey=track.key
         queue.async{[weak self] in
             var candidates=[Track]();var errors=[String]()
@@ -68,17 +77,34 @@ import ServiceManagement
             }
         }
     }
-    func refreshBatteries(){
-        guard showBattery,!pollingBattery else{return};pollingBattery=true
+    func refreshBatteries(forceDetails:Bool=false){
+        guard showBattery else{return}
+        if forceDetails || Date().timeIntervalSince(lastDetails)>=30{refreshBatteryDetails()}
+        guard !pollingBattery else{pendingBatteryRefresh=true;return};pollingBattery=true
         batteryQueue.async{[weak self] in
-            let result=Result{try batteries()}
+            let result=Result{try fastBatteries()}
             Task{@MainActor in guard let self else{return};self.pollingBattery=false
                 switch result{
-                case .success(let devices):self.battery=devices;self.batteryStatus=devices.isEmpty ? "Nenhum dispositivo com bateria detectado":""
-                case .failure:self.batteryStatus="Consulta de bateria indisponível" // Preserve the last successful readings.
+                case .success(let devices):self.fastBatteryCache=devices;self.publishBatteries()
+                case .failure:self.batteryStatus="Consulta de bateria indisponível"
                 }
+                if self.pendingBatteryRefresh{self.pendingBatteryRefresh=false;self.refreshBatteries()}
             }
         }
+    }
+    func refreshBatteryDetails(){
+        guard !pollingDetails else{pendingDetails=true;return};pollingDetails=true;lastDetails=Date()
+        detailsQueue.async{[weak self] in
+            let devices=detailedBatteries()
+            Task{@MainActor in guard let self else{return};self.pollingDetails=false;self.detailsBatteryCache=devices
+                self.refreshBatteries()
+                if self.pendingDetails{self.pendingDetails=false;self.refreshBatteryDetails()}
+            }
+        }
+    }
+    func publishBatteries(){
+        battery=visibleBatteries(fast:fastBatteryCache,details:detailsBatteryCache)
+        batteryStatus=battery.isEmpty ? "Nenhum dispositivo com bateria detectado":""
     }
     func adaptWidth(reset:Bool){
         let text=showLyrics && !lyric.isEmpty ? lyric:track.title

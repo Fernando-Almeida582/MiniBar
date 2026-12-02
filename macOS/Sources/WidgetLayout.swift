@@ -1,8 +1,12 @@
 import Foundation
-func widgetSize(vertical:Bool,compact:Bool,expanded:Bool,titleWidth:CGFloat,availableWidth:CGFloat)->CGSize {
+func widgetSize(vertical:Bool,compact:Bool,expanded:Bool,titleWidth:CGFloat,availableWidth:CGFloat,batteryCount:Int=1,showBattery:Bool=true)->CGSize {
     let width:CGFloat=compact ? (vertical ? 168:(expanded ? 360:300)):(vertical ? 240:titleWidth)
     let height:CGFloat=compact ? (vertical ? (expanded ? 340:232):(expanded ? 180:96)):(vertical ? 350:186)
-    return CGSize(width:min(width,max(140,availableWidth-28)),height:height)
+    let constrainedWidth=min(width,max(140,availableWidth-28))
+    let contentWidth=constrainedWidth-(compact ? 20:28)
+    let rows=batteryGridRows(count:batteryCount,contentWidth:contentWidth)
+    let extra=showBattery && (!compact || expanded) ? CGFloat(max(0,rows-1))*28:0
+    return CGSize(width:constrainedWidth,height:height+extra)
 }
 
 // Keep the expand button at the same screen coordinates while changing widget size.
@@ -12,3 +16,10 @@ func widgetFrameKeepingTopRight(_ previous:CGRect,size:CGSize,visible:CGRect)->C
     let y=max(visible.minY,min(previous.maxY-height,visible.maxY-height))
     return CGRect(x:x,y:y,width:width,height:height)
 }
+
+func batteryGridRows(count:Int,contentWidth:CGFloat)->Int {
+    let columns=batteryGridColumns(contentWidth:contentWidth)
+    return max(1,(count+columns-1)/columns)
+}
+
+func batteryGridColumns(contentWidth:CGFloat)->Int{max(1,Int((contentWidth+8)/76))}
