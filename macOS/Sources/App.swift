@@ -2,6 +2,10 @@ import AppKit
 import SwiftUI
 import ServiceManagement
 
+private final class WidgetHostingView<Content: View>: NSHostingView<Content> {
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+}
+
 @main struct MiniBarApp {
     static func main(){
         if CommandLine.arguments.contains("--browser-host"){do{try browserHost()}catch{fputs("\(error)\n",stderr)};return}
@@ -43,7 +47,7 @@ import ServiceManagement
                 panel=NSPanel(contentRect:NSRect(origin:.zero,size:size),styleMask:[.borderless,.nonactivatingPanel],backing:.buffered,defer:false)
                 panel.isOpaque=false;panel.backgroundColor = .clear;panel.hasShadow=true;panel.isMovableByWindowBackground=true
                 panel.collectionBehavior=[.canJoinAllSpaces,.fullScreenAuxiliary];panel.isReleasedWhenClosed=false
-                let host=NSHostingView(rootView:Widget().environmentObject(player));host.sizingOptions=[];panel.contentView=host
+                let host=WidgetHostingView(rootView:Widget().environmentObject(player));host.sizingOptions=[];panel.contentView=host
                 panel.identifier=NSUserInterfaceItemIdentifier("\(index)");panel.delegate=self
             }
             panel.level=player.behind ? .normal:.floating

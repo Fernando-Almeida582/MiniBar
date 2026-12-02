@@ -11,7 +11,9 @@ function connect() {
         if (c.action === 'open') {
           const tab=await chrome.tabs.get(c.tabID);
           await chrome.tabs.update(c.tabID,{active:true});
-          await chrome.windows.update(tab.windowId,{focused:true});
+          const window = await chrome.windows.get(tab.windowId);
+          await chrome.windows.update(tab.windowId, window.state === 'minimized'
+            ? {state:'normal',focused:true} : {focused:true});
         } else await chrome.tabs.sendMessage(c.tabID,{type:'command',...c},{frameId:latest?.frameID || 0});
       } catch (_) { /* Tab or frame was closed. */ }
     });

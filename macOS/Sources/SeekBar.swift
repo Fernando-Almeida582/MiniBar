@@ -76,7 +76,7 @@ struct MediaLink<Content:View>:View {
         Button(action:action){content().contentShape(RoundedRectangle(cornerRadius:9))}
             .buttonStyle(.plain).disabled(!enabled)
             .background(accent.opacity(hovered ? 0.15:0),in:RoundedRectangle(cornerRadius:9))
-            .overlay{RoundedRectangle(cornerRadius:9).strokeBorder(accent.opacity(hovered ? 0.5:0),lineWidth:1)}
+            .overlay{RoundedRectangle(cornerRadius:9).strokeBorder(accent.opacity(hovered ? 0.5:0),lineWidth:1).allowsHitTesting(false)}
             .animation(.easeOut(duration:0.12),value:hovered)
             .onHover{inside in hovered=inside && enabled;updateCursor(hovered)}
             .onChange(of:enabled){_,enabled in if !enabled{hovered=false;updateCursor(false)}}

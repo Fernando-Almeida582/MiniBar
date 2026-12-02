@@ -97,11 +97,11 @@ struct ScriptableBrowser {
     }
 
     func commandScript(_ action: String, at target: BrowserTab, position: Double) throws -> String {
+        if action == "open" { return try openScript(at: target) }
         let data = try JSONEncoder().encode(target.identity)
         let identity = String(decoding: data, as: UTF8.self)
         let operation: String
         switch action {
-        case "open": operation = ""
         case "toggle": operation = "if (media.paused || media.ended) media.play().catch(() => {}); else media.pause();"
         case "seek":
             guard position.isFinite else { throw MediaError(message: "Posição inválida.") }
@@ -119,9 +119,6 @@ struct ScriptableBrowser {
             return 'ok';
         })()
         """
-        let focus = safari
-            ? "set current tab of win to page"
-            : "set active tab index of win to \(target.tab)"
         return """
         with timeout of 3 seconds
             tell application id "\(id)"
@@ -129,8 +126,55 @@ struct ScriptableBrowser {
                 set page to tab \(target.tab) of win
                 set resultText to \(evaluate(javaScript, in: "page"))
                 if resultText is not "ok" then return ""
-                \(action == "open" ? "\(focus)\nset index of win to 1\nactivate" : "")
                 return resultText
+            end tell
+        end timeout
+        """
+    }
+
+    private func openScript(at target: BrowserTab) throws -> String {
+        let address = target.identity.components(separatedBy: "\n").first ?? ""
+        guard let url = URL(string: address), ["https", "http", "file"].contains(url.scheme ?? "") else {
+            throw MediaError(message: "O endereço da aba de mídia está indisponível.")
+        }
+        let focus = safari ? "set current tab of win to page" : "set active tab index of win to t"
+        let restore = safari ? "set miniaturized of win to false" : "set minimized of win to false"
+        return """
+        with timeout of 3 seconds
+            tell application id "\(id)"
+                set expectedAddress to \(scriptLiteral(url.absoluteString))
+                set windowCount to count windows
+                set windowOrder to {}
+                if \(target.window) ≤ windowCount then set end of windowOrder to \(target.window)
+                repeat with w from 1 to windowCount
+                    if w is not \(target.window) then set end of windowOrder to w as integer
+                end repeat
+                repeat with w in windowOrder
+                    set win to window (w as integer)
+                    set tabCount to count tabs of win
+                    set tabOrder to {}
+                    if w = \(target.window) and \(target.tab) ≤ tabCount then set end of tabOrder to \(target.tab)
+                    repeat with tabNumber from 1 to tabCount
+                        if w is not \(target.window) or tabNumber is not \(target.tab) then set end of tabOrder to tabNumber as integer
+                    end repeat
+                    repeat with tabNumber in tabOrder
+                        set t to tabNumber as integer
+                        set page to tab t of win
+                        considering case
+                            set matchesAddress to URL of page is expectedAddress
+                        end considering
+                        if matchesAddress then
+                            \(focus)
+                            try
+                                \(restore)
+                                set index of win to 1
+                            end try
+                            activate
+                            return "ok"
+                        end if
+                    end repeat
+                end repeat
+                return ""
             end tell
         end timeout
         """

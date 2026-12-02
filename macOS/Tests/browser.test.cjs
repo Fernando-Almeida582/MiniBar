@@ -22,10 +22,13 @@ test('page media session preserves site handlers and invokes nexttrack',()=>{
   session.setActionHandler('nexttrack',null);callback({detail:'{"action":"next"}',preventDefault(){throw Error('unexpected')}});assert.equal(seen,1);
 });
 test('background routes a native command to the selected media tab and frame',async()=>{
-  let message,native,sent,posted;
+  let message,native,sent,posted,selected,focused;
   const port={onDisconnect:{addListener(){}},onMessage:{addListener(fn){native=fn}},postMessage(value){posted=value}};
-  const chrome={runtime:{connectNative(){return port},onMessage:{addListener(fn){message=fn}}},tabs:{async sendMessage(...args){sent=args}}};
+  const chrome={runtime:{connectNative(){return port},onMessage:{addListener(fn){message=fn}}},tabs:{async sendMessage(...args){sent=args},async get(){return {windowId:3}},async update(...args){selected=args}},windows:{async get(){return {state:"minimized"}},async update(...args){focused=args}}};
   vm.runInNewContext(source('background.js'),{chrome});
   message({type:'track',track:{source:'Browser',playing:true,updated:Date.now()/1000}},{tab:{id:7},frameId:2});
   assert.equal(posted.tabID,7);await native({command:{action:'seek',tabID:7,position:45}});assert.equal(sent[0],7);assert.equal(sent[1].position,45);assert.equal(sent[2].frameId,2);
+  await native({command:{action:"open",tabID:7}});
+  assert.equal(selected[0],7);assert.equal(selected[1].active,true);
+  assert.equal(focused[0],3);assert.equal(focused[1].state,"normal");assert.equal(focused[1].focused,true);
 });

@@ -203,6 +203,11 @@ import ServiceManagement
               track.browserTab == nil || automateBrowsers,
               track.canSkip != false || !["next", "previous"].contains(action)
         else { return }
+        if action == "open", track.browserTab == nil, nativeSources.contains(track.source),
+           let app = NSRunningApplication.runningApplications(withBundleIdentifier: appID(track.source)).first,
+           app.activate(options: []) {
+            return
+        }
         if ["previous", "toggle", "next"].contains(action) {
             feedbackTask?.cancel()
             feedbackAction = action
