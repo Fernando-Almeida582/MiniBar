@@ -784,30 +784,28 @@ impl App {
                     b.battery = r(x, header + (widget_height - battery_height) / 2., battery_width, battery_height, scale);
                     x += battery_width + 4.;
                 }
-                b.size_toggle = r(x, header + (widget_height - 22.) / 2., 24., 22., scale);
-                let width = if show_seek && show_battery {
-                    (x + 6.).max(battery_width + 41.).max(124.)
+                let width = if config.floating {
+                    (x + 6.).max(battery_width + 12.).max(124.)
                 } else {
-                    (x + 30.).max(if config.floating { 124. } else { 0. })
+                    b.size_toggle = r(x, (widget_height - 22.) / 2., 24., 22., scale);
+                    x + 30.
                 };
                 let mut height = header + widget_height;
                 if show_seek {
                     b.seek = r(14., height, width - 28., INLINE_SEEK_HEIGHT, scale);
                     height += INLINE_SEEK_HEIGHT;
                     if show_battery {
-                        let devices_x = (width - battery_width - 29.) / 2.;
+                        let devices_x = (width - battery_width) / 2.;
                         b.battery = r(devices_x, height + 2., battery_width, battery_height, scale);
-                        b.size_toggle = r(devices_x + battery_width + 5., height + (battery_height - 22.) / 2. + 2., 24., 22., scale);
                         height += battery_height + 6.;
                     }
                 }
                 (unit(width, scale), unit(height, scale), b)
             };
-            if portrait {
-                boxes.size_toggle = r(98., 4., 24., 22., scale);
-            }
             if config.floating {
-                boxes.drag_grip = r((width as f64 / scale - 52.) / 2., 4., 52., 22., scale);
+                let logical_width = f64::from(width) / scale;
+                boxes.size_toggle = r(logical_width - 30., 4., 24., 22., scale);
+                boxes.drag_grip = r((logical_width - 52.) / 2., 4., 52., 22., scale);
             }
             let resized = width != view.width || height != view.height;
             if resized {
@@ -970,7 +968,7 @@ impl App {
                 c.round(b.size_toggle, surface, t.border, unit(8., v.scale));
                 let portrait = config.floating && config.vertical;
                 let anchored_right = !config.floating && config.dock_right;
-                let chevron = match (portrait, anchored_right, self.expanded) {
+                let chevron = match (config.floating, anchored_right, self.expanded) {
                     (true, _, true) => "\u{e70e}",
                     (true, _, false) => "\u{e70d}",
                     (false, false, true) | (false, true, false) => "\u{e76b}",
