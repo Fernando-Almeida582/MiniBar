@@ -15,7 +15,7 @@ jobs:
       - name: Build Intel and Apple Silicon
         run: bash macOS/build.sh
       - name: Self-test
-        run: '"macOS/dist/MiniBar.app/Contents/MacOS/MiniBar" --self-test
+        run: '"macOS/dist/MiniBar.app/Contents/MacOS/MiniBar" --self-test'
       - name: Browser extension tests
         run: node --test macOS/Tests/browser.test.cjs
       - uses: actions/upload-artifact@v4
