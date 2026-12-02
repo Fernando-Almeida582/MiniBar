@@ -27,6 +27,7 @@ use windows::{
 };
 const TRAY: u32 = WM_APP + 1;
 const SIZE_TOGGLE: i32 = 6;
+const DRAG_GRIP: i32 = 7;
 const SEEK_WIDTH: i32 = 324;
 const SEEK_HEIGHT: i32 = 64;
 thread_local! {static APP:RefCell<Option<Rc<RefCell<App>>>>=const{RefCell::new(None)};}
@@ -39,6 +40,7 @@ struct Boxes {
     media: Rect,
     battery: Rect,
     size_toggle: Rect,
+    drag_grip: Rect,
 }
 struct View {
     hwnd: HWND,
@@ -602,7 +604,8 @@ impl App {
             );
             let scale_changed = (view.scale - scale).abs() > 0.001;
             view.scale = scale;
-            let control_y = (widget_height - media_height) / 2.;
+            let header = if config.floating { 30. } else { 0. };
+            let control_y = header + (widget_height - media_height) / 2.;
             if !config.floating
                 && config.hide_in_full_screen
                 && native::fullscreen(view.hwnd, &view.display)
@@ -673,10 +676,9 @@ impl App {
                 }))
             }
             .min((view.display.work.width() as f64 / scale - fixed - 16.).max(55.));
-            let (width, height, boxes) = if portrait {
+            let (width, height, mut boxes) = if portrait {
                 let mut b = Boxes::default();
-                b.size_toggle = r(98., 4., 24., 22., scale);
-                let mut y = 30.;
+                let mut y = header;
                 if config.media_visible {
                     let art = if config.compact { 64. } else { 88. };
                     b.cover = r((128. - art) / 2., y, art, art, scale);
@@ -713,7 +715,7 @@ impl App {
                 let mut b = Boxes::default();
                 let mut x = 6.;
                 if config.media_visible {
-                    b.cover = r(x, (widget_height - cover_size) / 2., cover_size, cover_size, scale);
+                    b.cover = r(x, header + (widget_height - cover_size) / 2., cover_size, cover_size, scale);
                     x += cover_size + 11.;
                     b.media = r(x, control_y, text_width, media_height, scale);
                     x += text_width + 5.;
@@ -726,12 +728,21 @@ impl App {
                 }
                 if show_battery {
                     x += 4.;
-                    b.battery = r(x, (widget_height - battery_height) / 2., battery_width, battery_height, scale);
+                    b.battery = r(x, header + (widget_height - battery_height) / 2., battery_width, battery_height, scale);
                     x += battery_width + 4.;
                 }
-                b.size_toggle = r(x, (widget_height - 22.) / 2., 24., 22., scale);
-                (unit(x + 30., scale), unit(widget_height, scale), b)
+                let width = if config.floating {
+                    (x + 6.).max(124.)
+                } else {
+                    b.size_toggle = r(x, (widget_height - 22.) / 2., 24., 22., scale);
+                    x + 30.
+                };
+                (unit(width, scale), unit(header + widget_height, scale), b)
             };
+            if config.floating {
+                boxes.size_toggle = r(width as f64 / scale - 30., 4., 24., 22., scale);
+                boxes.drag_grip = r((width as f64 / scale - 52.) / 2., 4., 52., 22., scale);
+            }
             let resized = width != view.width || height != view.height;
             if resized {
                 view.width = width;
@@ -855,6 +866,30 @@ impl App {
                         t.surface,
                         t.border,
                         unit(16., v.scale),
+                    );
+                }
+                if config.floating {
+                    let grip = b.drag_grip;
+                    let x = (grip.left + grip.right) / 2;
+                    let y = (grip.top + grip.bottom) / 2;
+                    let active = v.hover == DRAG_GRIP
+                        || self.press.as_ref().is_some_and(|press| {
+                            press.hwnd == v.hwnd && press.hit == DRAG_GRIP
+                        });
+                    let gray = theme::mix(t.surface, t.text, if active { 0.76 } else { 0.48 })
+                        | 0xff000000;
+                    let half_width = unit(16., v.scale);
+                    let height = unit(if active { 4. } else { 3. }, v.scale);
+                    c.round(
+                        Rect {
+                            left: x - half_width,
+                            right: x + half_width,
+                            top: y - height / 2,
+                            bottom: y - height / 2 + height,
+                        },
+                        gray,
+                        gray,
+                        height,
                     );
                 }
                 let pressed = self.press.as_ref().is_some_and(|p| {
@@ -1054,6 +1089,9 @@ impl App {
         let c = self.cfg();
         if v.boxes.size_toggle.contains(x, y) {
             return SIZE_TOGGLE;
+        }
+        if v.boxes.drag_grip.contains(x, y) {
+            return DRAG_GRIP;
         }
         if c.media_visible {
             for (id, rect) in [
@@ -1322,6 +1360,7 @@ impl App {
                         .into(),
                     ),
                     3 => Some("Próxima".into()),
+                    DRAG_GRIP => Some("Arraste para mover o MiniBar".into()),
                     SIZE_TOGGLE => Some(if self.expanded {
                         "Recolher controles".into()
                     } else {
@@ -1642,9 +1681,17 @@ impl App {
                         SIZE_TOGGLE => true,
                         _ => false,
                     };
-                    if let Ok(cursor) =
-                        LoadCursorW(None, if enabled { IDC_HAND } else { IDC_ARROW })
-                    {
+                    let moving = self.press.as_ref().is_some_and(|press| {
+                        press.hwnd == hwnd && press.hit == DRAG_GRIP
+                    });
+                    let cursor_type = if hit == DRAG_GRIP || moving {
+                        IDC_SIZEALL
+                    } else if enabled {
+                        IDC_HAND
+                    } else {
+                        IDC_ARROW
+                    };
+                    if let Ok(cursor) = LoadCursorW(None, cursor_type) {
                         SetCursor(Some(cursor));
                     }
                     let mut cursor = POINT::default();
@@ -1657,7 +1704,7 @@ impl App {
                             if dx.abs() > 5 || dy.abs() > 5 {
                                 press.dragged = true;
                             }
-                            if press.dragged && floating && (press.hit == 4 || press.hit == 0) {
+                            if press.dragged && floating && matches!(press.hit, 0 | 4 | DRAG_GRIP) {
                                 self.hide_overlay();
                                 let press = self.press.as_ref().unwrap();
                                 let _ = SetWindowPos(
