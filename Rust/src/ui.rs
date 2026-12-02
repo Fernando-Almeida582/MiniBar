@@ -401,7 +401,7 @@ impl App {
                     );
                 }
                 let spaces = self.spaces.lock().unwrap_or_else(|e| e.into_inner());
-                let report = serde_json::json!({"version":"2.0.8","engine":"Rust Win32","windows":self.views.len(),"media_session":!self.state.media.source.is_empty(),"batteries":self.state.batteries.len(),"foreground_preserved":unsafe{GetForegroundWindow()}==self.initial_foreground,"popup_topmost":unsafe{GetWindowLongW(self.overlay.hwnd,GWL_EXSTYLE)}&WS_EX_TOPMOST.0 as i32!=0,"working_set_bytes":counters.WorkingSetSize,"dotnet":false,
+                let report = serde_json::json!({"version":env!("CARGO_PKG_VERSION"),"engine":"Rust Win32","windows":self.views.len(),"media_session":!self.state.media.source.is_empty(),"batteries":self.state.batteries.len(),"foreground_preserved":unsafe{GetForegroundWindow()}==self.initial_foreground,"popup_topmost":unsafe{GetWindowLongW(self.overlay.hwnd,GWL_EXSTYLE)}&WS_EX_TOPMOST.0 as i32!=0,"working_set_bytes":counters.WorkingSetSize,"dotnet":false,
                     "cached_taskbars":spaces.len(),"cached_intervals":spaces.values().map(Vec::len).sum::<usize>(),
                     "views":self.views.iter().map(|v|serde_json::json!({"width":v.width,"height":v.height,"scale":v.scale})).collect::<Vec<_>>()});
                 let _ =
