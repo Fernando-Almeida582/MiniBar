@@ -28,6 +28,8 @@ use windows::{
 const TRAY: u32 = WM_APP + 1;
 const SIZE_TOGGLE: i32 = 6;
 const DRAG_GRIP: i32 = 7;
+const INLINE_SEEK: i32 = 8;
+const INLINE_SEEK_HEIGHT: f64 = 43.;
 const BATTERY_HIT_START: i32 = 20;
 const SEEK_WIDTH: i32 = 324;
 const SEEK_HEIGHT: i32 = 64;
@@ -42,6 +44,7 @@ struct Boxes {
     battery: Rect,
     size_toggle: Rect,
     drag_grip: Rect,
+    seek: Rect,
 }
 struct View {
     hwnd: HWND,
@@ -82,6 +85,12 @@ struct Press {
     origin: POINT,
     dragged: bool,
 }
+struct InlineSeek {
+    source: String,
+    key: String,
+    preview: i64,
+    sent: Option<Instant>,
+}
 #[derive(Clone, PartialEq)]
 enum OverlayKind {
     None,
@@ -120,6 +129,7 @@ pub struct App {
     root: HWND,
     views: Vec<View>,
     overlay: Overlay,
+    inline_seek: Option<InlineSeek>,
     config: Arc<Mutex<Config>>,
     snapshot: Arc<Mutex<Snapshot>>,
     lyric_state: Arc<Mutex<LyricState>>,
@@ -199,6 +209,7 @@ pub fn run(
                 source: String::new(),
                 title: String::new(),
             },
+            inline_seek: None,
             config,
             snapshot,
             lyric_state,
@@ -472,6 +483,18 @@ impl App {
         }
         let key = self.state.media.key();
         let track_changed = key != self.track_key;
+        let had_inline_seek = self.inline_seek.is_some();
+        if self.inline_seek.as_ref().is_some_and(|seek| {
+            seek.key != key
+                || seek.source != self.state.media.source
+                || !self.state.media.seek
+                || seek.sent.is_some_and(|sent| {
+                    sent.elapsed() >= Duration::from_millis(900)
+                        || self.state.media.position_now().abs_diff(seek.preview) < 750
+                })
+        }) {
+            self.inline_seek = None;
+        }
         if track_changed {
             self.track_key = key.clone();
             self.lyric_width = 235.;
@@ -569,15 +592,16 @@ impl App {
             }
             native::popup_front(self.overlay.hwnd);
         }
-        if previous_revision != self.state.revision
+        let changed = previous_revision != self.state.revision
             || previous_title != self.title
-            || windows_theme_changed
-        {
-            for v in &self.views {
-                if v.visible {
-                    unsafe {
-                        let _ = InvalidateRect(Some(v.hwnd), None, false);
-                    }
+            || windows_theme_changed;
+        for v in &self.views {
+            if v.visible
+                && (changed
+                    || (v.boxes.seek.width() > 0 && (self.state.media.playing || had_inline_seek)))
+            {
+                unsafe {
+                    let _ = InvalidateRect(Some(v.hwnd), None, false);
                 }
             }
         }
@@ -600,6 +624,10 @@ impl App {
             let show_details = self.expanded;
             let show_battery = config.battery_visible && show_details;
             let show_controls = config.media_visible && show_details;
+            let show_seek = config.floating
+                && show_controls
+                && self.state.media.seek
+                && self.state.media.duration > 0;
             let cover_size: f64 = if !config.media_visible {
                 0.
             } else if config.floating {
@@ -713,6 +741,10 @@ impl App {
                     b.next = r(75., y, 26., 28., scale);
                     y += 33.;
                 }
+                if show_seek {
+                    b.seek = r(14., y, 100., INLINE_SEEK_HEIGHT, scale);
+                    y += INLINE_SEEK_HEIGHT;
+                }
                 if show_battery {
                     b.battery = r(
                         8.,
@@ -747,14 +779,29 @@ impl App {
                     b.next = r(x + 52., control_y, 26., 28., scale);
                     x += 78.;
                 }
-                if show_battery {
+                if show_battery && !show_seek {
                     x += 4.;
                     b.battery = r(x, header + (widget_height - battery_height) / 2., battery_width, battery_height, scale);
                     x += battery_width + 4.;
                 }
                 b.size_toggle = r(x, header + (widget_height - 22.) / 2., 24., 22., scale);
-                let width = (x + 30.).max(if config.floating { 124. } else { 0. });
-                (unit(width, scale), unit(header + widget_height, scale), b)
+                let width = if show_seek && show_battery {
+                    (x + 6.).max(battery_width + 41.).max(124.)
+                } else {
+                    (x + 30.).max(if config.floating { 124. } else { 0. })
+                };
+                let mut height = header + widget_height;
+                if show_seek {
+                    b.seek = r(14., height, width - 28., INLINE_SEEK_HEIGHT, scale);
+                    height += INLINE_SEEK_HEIGHT;
+                    if show_battery {
+                        let devices_x = (width - battery_width - 29.) / 2.;
+                        b.battery = r(devices_x, height + 2., battery_width, battery_height, scale);
+                        b.size_toggle = r(devices_x + battery_width + 5., height + (battery_height - 22.) / 2. + 2., 24., 22., scale);
+                        height += battery_height + 6.;
+                    }
+                }
+                (unit(width, scale), unit(height, scale), b)
             };
             if portrait {
                 boxes.size_toggle = r(98., 4., 24., 22., scale);
@@ -1026,6 +1073,13 @@ impl App {
                         false,
                     );
                 }
+                if b.seek.width() > 0 {
+                    let dragging = self.press.as_ref().is_some_and(|press| {
+                        press.hwnd == v.hwnd && press.hit == INLINE_SEEK
+                    }) && self.inline_seek.is_some();
+                    let value = self.inline_seek.as_ref().map_or_else(|| m.position_now(), |seek| seek.preview);
+                    self.paint_timeline(c, &t, b.seek, value, dragging, true);
+                }
                 if b.battery.width() > 0 {
                     if self.state.batteries.is_empty() {
                         let top = Rect {
@@ -1099,6 +1153,9 @@ impl App {
         }
         if v.boxes.drag_grip.contains(x, y) {
             return DRAG_GRIP;
+        }
+        if v.boxes.seek.contains(x, y) && self.state.media.seek {
+            return INLINE_SEEK;
         }
         if c.media_visible {
             for (id, rect) in [
@@ -1362,7 +1419,7 @@ impl App {
             let v = &self.views[i];
             let box_ = window_rect(v.hwnd);
             let hit = self.hit(i, cursor.x - box_.left, cursor.y - box_.top);
-            if self.expanded && hit == 4 && self.state.media.seek && self.press.is_none() {
+            if !self.cfg().floating && self.expanded && hit == 4 && self.state.media.seek {
                 self.show_overlay(i, OverlayKind::Seek, None);
                 return;
             }
@@ -1453,70 +1510,78 @@ impl App {
                 ),
                 OverlayKind::Seek => {
                     let (left, right) = o.seek_edges();
-                    let center = unit(42., o.scale);
-                    let rail_height = unit(if o.dragging { 8. } else { 6. }, o.scale);
-                    let rail = Rect {
-                        left,
-                        right,
-                        top: center - rail_height / 2,
-                        bottom: center - rail_height / 2 + rail_height,
-                    };
-                    let duration = self.state.media.duration.max(1);
                     let value = if o.dragging || o.pending_seek.is_some() {
                         o.preview
                     } else {
                         self.state.media.position_now()
-                    }
-                    .clamp(0, duration);
-                    let thumb = left
-                        + ((right - left) as f64 * value as f64 / duration as f64).round() as i32;
-                    let track = theme::mix(t.surface, t.text, 0.24);
-                    c.round(rail, track, track, rail_height);
-                    if thumb > left {
-                        c.round(Rect { right: thumb, ..rail }, t.accent, t.accent, rail_height);
-                    }
-                    let radius = unit(if o.dragging { 8. } else { 6. }, o.scale);
-                    c.round(
-                        Rect {
-                            left: thumb - radius,
-                            right: thumb + radius,
-                            top: center - radius,
-                            bottom: center + radius,
-                        },
-                        t.text,
-                        if o.dragging { t.accent } else { t.border },
-                        radius * 2,
-                    );
-                    let elapsed = Rect {
-                        left,
-                        top: unit(8., o.scale),
-                        right: o.width / 2,
-                        bottom: unit(29., o.scale),
                     };
-                    c.text(elapsed, &crate::model::time(value), 12., t.text, true, false, false);
-                    let total = crate::model::time(duration);
-                    c.text(
-                        Rect {
-                            left: right - paint::measure_plain(&total, 12., o.scale) - unit(2., o.scale),
-                            right,
-                            ..elapsed
-                        },
-                        &total,
-                        12.,
-                        t.detail,
-                        false,
-                        false,
-                        false,
+                    self.paint_timeline(
+                        c, &t, Rect { left, right, top: 0, bottom: o.height },
+                        value, o.dragging, false,
                     );
                 }
                 OverlayKind::None => {}
             }
         });
     }
+    fn paint_timeline(
+        &self,
+        c: &paint::Canvas,
+        t: &theme::Theme,
+        area: Rect,
+        value: i64,
+        dragging: bool,
+        inline: bool,
+    ) {
+        let scale = c.scale;
+        let center = area.top + unit(if inline { 11. } else { 42. }, scale);
+        let rail_height = unit(if dragging { 8. } else { 6. }, scale);
+        let rail = Rect {
+            top: center - rail_height / 2,
+            bottom: center - rail_height / 2 + rail_height,
+            ..area
+        };
+        let duration = self.state.media.duration.max(1);
+        let value = value.clamp(0, duration);
+        let thumb = area.left + (area.width() as f64 * value as f64 / duration as f64).round() as i32;
+        let track = theme::mix(t.surface, t.text, 0.24);
+        c.round(rail, track, track, rail_height);
+        if thumb > area.left {
+            c.round(Rect { right: thumb, ..rail }, t.accent, t.accent, rail_height);
+        }
+        let radius = unit(if dragging { 8. } else { 6. }, scale);
+        c.round(
+            Rect {
+                left: thumb - radius,
+                right: thumb + radius,
+                top: center - radius,
+                bottom: center + radius,
+            },
+            t.text,
+            if dragging { t.accent } else { t.border },
+            radius * 2,
+        );
+        let top = area.top + unit(if inline { 22. } else { 8. }, scale);
+        let label = Rect { top, bottom: top + unit(20., scale), ..area };
+        c.text(label, &crate::model::time(value), 11., t.text, true, false, false);
+        let total = crate::model::time(duration);
+        c.text(
+            Rect {
+                left: label.right - paint::measure_plain(&total, 11., scale) - unit(2., scale),
+                ..label
+            },
+            &total, 11., t.detail, false, false, false,
+        );
+    }
+
+    fn timeline_position(&self, x: i32, left: i32, right: i32) -> i64 {
+        let fraction = ((x - left) as f64 / (right - left).max(1) as f64).clamp(0., 1.);
+        (fraction * self.state.media.duration as f64).round() as i64
+    }
+
     fn seek_preview(&mut self, x: i32) {
         let (left, right) = self.overlay.seek_edges();
-        let fraction = ((x - left) as f64 / (right - left).max(1) as f64).clamp(0., 1.);
-        self.overlay.preview = (fraction * self.state.media.duration as f64).round() as i64;
+        self.overlay.preview = self.timeline_position(x, left, right);
         unsafe {
             let _ = InvalidateRect(Some(self.overlay.hwnd), None, false);
         }
@@ -1702,7 +1767,7 @@ impl App {
                         2 => self.state.media.toggle,
                         3 => self.state.media.next,
                         4 => !self.state.media.source.is_empty(),
-                        SIZE_TOGGLE => true,
+                        SIZE_TOGGLE | INLINE_SEEK => true,
                         _ => false,
                     };
                     let moving = self.press.as_ref().is_some_and(|press| {
@@ -1710,13 +1775,22 @@ impl App {
                     });
                     let cursor_type = if hit == DRAG_GRIP || moving {
                         IDC_SIZEALL
-                    } else if enabled {
+                    } else if enabled || self.press.as_ref().is_some_and(|press| press.hit == INLINE_SEEK) {
                         IDC_HAND
                     } else {
                         IDC_ARROW
                     };
                     if let Ok(cursor) = LoadCursorW(None, cursor_type) {
                         SetCursor(Some(cursor));
+                    }
+                    if self.press.as_ref().is_some_and(|press| press.hwnd == hwnd && press.hit == INLINE_SEEK) {
+                        let area = self.views[index].boxes.seek;
+                        let value = self.timeline_position(x, area.left, area.right);
+                        if let Some(seek) = &mut self.inline_seek {
+                            seek.preview = value;
+                            let _ = InvalidateRect(Some(hwnd), None, false);
+                        }
+                        return Some(LRESULT(0));
                     }
                     let mut cursor = POINT::default();
                     let _ = GetCursorPos(&mut cursor);
@@ -1750,9 +1824,21 @@ impl App {
                     let mut p = POINT::default();
                     let _ = GetCursorPos(&mut p);
                     let box_ = window_rect(hwnd);
+                    let (x, y) = point(lp);
+                    let hit = self.hit(index, x, y);
+                    if hit == INLINE_SEEK {
+                        let area = self.views[index].boxes.seek;
+                        self.inline_seek = Some(InlineSeek {
+                            source: self.state.media.source.clone(),
+                            key: self.state.media.key(),
+                            preview: self.timeline_position(x, area.left, area.right),
+                            sent: None,
+                        });
+                        self.hide_overlay();
+                    }
                     self.press = Some(Press {
                         hwnd,
-                        hit: self.hit(index, point(lp).0, point(lp).1),
+                        hit,
                         start: p,
                         origin: POINT {
                             x: box_.left,
@@ -1768,7 +1854,26 @@ impl App {
                     let press = self.press.take();
                     let _ = ReleaseCapture();
                     if let Some(press) = press {
-                        if press.dragged && self.cfg().floating {
+                        if press.hit == INLINE_SEEK {
+                            let area = self.views[index].boxes.seek;
+                            let value = self.timeline_position(point(lp).0, area.left, area.right);
+                            if let Some(mut seek) = self.inline_seek.take() {
+                                if area.width() > 0
+                                    && self.state.media.seek
+                                    && seek.key == self.state.media.key()
+                                    && seek.source == self.state.media.source
+                                    && self.commands.try_send(Command::Seek {
+                                        source: seek.source.clone(),
+                                        title: self.state.media.title.clone(),
+                                        ms: value,
+                                    }).is_ok()
+                                {
+                                    seek.preview = value;
+                                    seek.sent = Some(Instant::now());
+                                    self.inline_seek = Some(seek);
+                                }
+                            }
+                        } else if press.dragged && self.cfg().floating {
                             let r = window_rect(hwnd);
                             let mut cfg = self.cfg();
                             cfg.x = Some(r.left);
@@ -1783,6 +1888,9 @@ impl App {
                     Some(LRESULT(0))
                 }
                 WM_CAPTURECHANGED => {
+                    if self.press.as_ref().is_some_and(|press| press.hit == INLINE_SEEK) {
+                        self.inline_seek = None;
+                    }
                     self.press = None;
                     let _ = InvalidateRect(Some(hwnd), None, false);
                     Some(LRESULT(0))
