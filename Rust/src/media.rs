@@ -1,5 +1,5 @@
 use crate::{
-    model::{Artwork, Command, Media, Snapshot},
+    model::{Artwork, Command, Media, Snapshot, Timeline, WINDOWS_UNIX_EPOCH_MS},
     theme, winrt,
 };
 use std::{
@@ -72,7 +72,12 @@ pub fn spawn(
                         .ok();
                 }
                 if let Some(m) = &manager {
-                    match poll(m, &stop, &mut key, &mut artwork) {
+                    let previous = shared
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .media
+                        .clone();
+                    match poll(m, &stop, &previous, &mut key, &mut artwork) {
                         Ok(media) => {
                             let mut s = shared.lock().unwrap_or_else(|e| e.into_inner());
                             let changed = (
@@ -148,6 +153,7 @@ pub fn spawn(
 fn poll(
     manager: &GlobalSystemMediaTransportControlsSessionManager,
     stop: &AtomicBool,
+    previous: &Media,
     key: &mut String,
     art: &mut Option<Arc<Artwork>>,
 ) -> Result<Media> {
@@ -159,15 +165,15 @@ fn poll(
             return Ok(Media::default());
         }
     };
-    let info = session.GetPlaybackInfo()?;
-    let controls = info.Controls()?;
-    let status = info.PlaybackStatus()?;
-    let playing = status == GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing;
     let meta = winrt::wait(
         session.TryGetMediaPropertiesAsync()?,
         stop,
         Duration::from_secs(3),
     )?;
+    let info = session.GetPlaybackInfo()?;
+    let controls = info.Controls()?;
+    let status = info.PlaybackStatus()?;
+    let playing = status == GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing;
     let mut media = Media {
         source: session.SourceAppUserModelId()?.to_string(),
         title: meta.Title()?.to_string(),
@@ -198,30 +204,16 @@ fn poll(
     if media.artist.is_empty() {
         media.artist = "Sessão do Windows".into();
     }
-    if let Ok(t) = session.GetTimelineProperties() {
-        media.start = t.StartTime()?.Duration / 10000;
-        media.duration = (t.EndTime()?.Duration / 10000 - media.start).max(0);
-        media.position = (t.Position()?.Duration / 10000 - media.start).max(0);
-        let now = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_millis() as i64
-            + 11644473600000i64;
-        let age = (now - t.LastUpdatedTime()?.UniversalTime / 10000).clamp(0, 3000);
-        if playing {
-            media.position = media
-                .position
-                .saturating_add((age as f64 * media.rate) as i64);
-        }
-        media.min_seek = (t.MinSeekTime()?.Duration / 10000 - media.start).max(0);
-        media.max_seek = (t.MaxSeekTime()?.Duration / 10000 - media.start).min(media.duration);
-        if media.max_seek <= media.min_seek {
-            media.max_seek = media.duration;
-        }
-        media.seek = controls.IsPlaybackPositionEnabled()? && media.max_seek > media.min_seek;
-        media.position = media.position.clamp(0, media.duration.max(0));
-        media.sampled = Instant::now();
-    }
+    let timeline = read_timeline(&session).ok();
+    let sampled = Instant::now();
+    let utc_ms = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as i64
+        + WINDOWS_UNIX_EPOCH_MS;
+    media.sync_timeline(previous, timeline, sampled, utc_ms);
+    media.seek =
+        media.max_seek > media.min_seek && controls.IsPlaybackPositionEnabled().unwrap_or(false);
     let current = format!("{}\u{1f}{}", media.source, media.key());
     if *key != current {
         *key = current;
@@ -248,6 +240,27 @@ fn poll(
     }
     media.artwork = art.clone();
     Ok(media)
+}
+fn read_timeline(session: &GlobalSystemMediaTransportControlsSession) -> Result<Timeline> {
+    let t = session.GetTimelineProperties()?;
+    let start = t.StartTime()?.Duration / 10_000;
+    let duration = (t.EndTime()?.Duration / 10_000 - start).max(0);
+    let min_seek = (t.MinSeekTime()?.Duration / 10_000 - start).clamp(0, duration);
+    let max_seek = (t.MaxSeekTime()?.Duration / 10_000 - start).clamp(0, duration);
+    Ok(Timeline {
+        start,
+        duration,
+        position: (t.Position()?.Duration / 10_000 - start).clamp(0, duration),
+        min_seek,
+        max_seek: if max_seek > min_seek {
+            max_seek
+        } else {
+            duration
+        },
+        updated: t
+            .LastUpdatedTime()
+            .map_or(0, |updated| updated.UniversalTime / 10_000),
+    })
 }
 pub fn decode(bytes: &[u8]) -> Result<Artwork> {
     unsafe {

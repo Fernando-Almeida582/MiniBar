@@ -33,7 +33,30 @@ const INLINE_SEEK_HEIGHT: f64 = 43.;
 const BATTERY_HIT_START: i32 = 20;
 const SEEK_WIDTH: i32 = 324;
 const SEEK_HEIGHT: i32 = 64;
+const MIN_TEXT_WIDTH: f64 = 143.;
+const TITLE_FONT_SIZES: [f64; 3] = [11., 10., 9.];
 thread_local! {static APP:RefCell<Option<Rc<RefCell<App>>>>=const{RefCell::new(None)};}
+
+fn fit_title(widths: &[i32], available: i32, scale: f64) -> (f64, bool) {
+    let fitting = widths
+        .iter()
+        .position(|&width| (f64::from(width) * scale).ceil() as i32 <= available);
+    (
+        TITLE_FONT_SIZES[fitting.unwrap_or(widths.len() - 1)],
+        fitting.is_none(),
+    )
+}
+
+#[cfg(test)]
+#[test]
+fn lyric_font_uses_available_space_at_each_dpi() {
+    let widths = [200, 181, 163];
+    assert_eq!(fit_title(&widths, 200, 1.), (11., false));
+    assert_eq!(fit_title(&widths, 230, 1.25), (10., false));
+    assert_eq!(fit_title(&widths, 204, 1.25), (9., false));
+    assert_eq!(fit_title(&widths, 203, 1.25), (9., true));
+    assert_eq!(fit_title(&widths[..1], 230, 1.25), (11., true));
+}
 #[derive(Clone, Default)]
 struct Boxes {
     previous: Rect,
@@ -54,6 +77,8 @@ struct View {
     scale: f64,
     per_pixel: bool,
     boxes: Boxes,
+    title_size: f64,
+    title_overflows: bool,
     hover: i32,
     hover_since: Instant,
     visible: bool,
@@ -140,7 +165,9 @@ pub struct App {
     title: String,
     lyric: bool,
     title_width: f64,
-    lyric_width: f64,
+    title_line_widths: [i32; TITLE_FONT_SIZES.len()],
+    lyric_width: Option<f64>,
+    title_animating: bool,
     track_key: String,
     expanded: bool,
     manual_pause: Option<(String, Instant)>,
@@ -219,8 +246,10 @@ pub fn run(
             state: Snapshot::default(),
             title: "Sem mídia ativa".into(),
             lyric: false,
-            title_width: 143.,
-            lyric_width: 235.,
+            title_width: MIN_TEXT_WIDTH,
+            title_line_widths: [0; TITLE_FONT_SIZES.len()],
+            lyric_width: None,
+            title_animating: false,
             track_key: String::new(),
             expanded: true,
             manual_pause: None,
@@ -402,6 +431,8 @@ impl App {
                 scale: 1.,
                 per_pixel: false,
                 boxes: Boxes::default(),
+                title_size: TITLE_FONT_SIZES[0],
+                title_overflows: false,
                 hover: 0,
                 hover_since: Instant::now(),
                 visible: false,
@@ -469,6 +500,7 @@ impl App {
         }
         let previous_revision = self.state.revision;
         let previous_title = self.title.clone();
+        let previous_lyric = self.lyric;
         self.state = self
             .snapshot
             .lock()
@@ -497,8 +529,11 @@ impl App {
         }
         if track_changed {
             self.track_key = key.clone();
-            self.lyric_width = 235.;
+            self.title_width = MIN_TEXT_WIDTH;
             self.manual_pause = None;
+        }
+        if track_changed || !config.show_track_lyrics {
+            self.lyric_width = None;
         }
         self.title = self.state.media.title.clone();
         self.lyric = false;
@@ -521,17 +556,27 @@ impl App {
         if self.title.chars().count() > 2048 {
             self.title = self.title.chars().take(2048).collect::<String>() + "…";
         }
-        if track_changed || previous_title != self.title {
-            let scale = self.views.first().map(|v| v.scale).unwrap_or(1.);
-            self.title_width =
-                (paint::measure(&self.title, 11., scale) as f64 / scale + 8.).clamp(143., 480.);
-        }
-        if self.lyric && (track_changed || previous_title != self.title) {
-            let scale = self.views.first().map(|v| v.scale).unwrap_or(1.);
-            self.lyric_width = self
-                .lyric_width
-                .max(paint::measure(&self.title, 11., scale) as f64 / scale + 4.)
-                .min(4096.);
+        let title_changed = previous_title != self.title || previous_lyric != self.lyric;
+        if track_changed || title_changed {
+            self.title_line_widths[0] = paint::measure(&self.title, TITLE_FONT_SIZES[0], 1.);
+            let width = f64::from(self.title_line_widths[0]);
+            if self.lyric {
+                for (measured, size) in self.title_line_widths[1..]
+                    .iter_mut()
+                    .zip(&TITLE_FONT_SIZES[1..])
+                {
+                    *measured = paint::measure(&self.title, *size, 1.);
+                }
+                self.lyric_width =
+                    Some(self.lyric_width.unwrap_or(MIN_TEXT_WIDTH).max(width + 4.).min(4096.));
+            } else {
+                self.title_width = (width + 8.).clamp(MIN_TEXT_WIDTH, 480.);
+            }
+            for view in &mut self.views {
+                if view.hover == 4 {
+                    view.hover_since = Instant::now();
+                }
+            }
         }
         if self.manual_pause.as_ref().is_some_and(|(k, t)| {
             k != &key || (self.state.media.playing && t.elapsed() > Duration::from_millis(1500))
@@ -592,9 +637,9 @@ impl App {
             }
             native::popup_front(self.overlay.hwnd);
         }
-        let changed = previous_revision != self.state.revision
-            || previous_title != self.title
-            || windows_theme_changed;
+        self.sync_title_animation();
+        let changed =
+            previous_revision != self.state.revision || title_changed || windows_theme_changed;
         for v in &self.views {
             if v.visible
                 && (changed
@@ -674,23 +719,22 @@ impl App {
             } else {
                 0.
             };
-            let preferred_text_width = if self.lyric {
-                self.lyric_width
-            } else {
-                self.title_width
-            };
+            let preferred_text_width = self.title_width.max(self.lyric_width.unwrap_or_default());
             let preferred_text_width = if config.compact {
                 preferred_text_width.min(152.)
             } else {
                 preferred_text_width
             };
-            let fixed =
-                36. + if config.media_visible {
-                    (if show_controls { 78. } else { 0. }) + cover_size + 16.
-                } else {
-                    0.
-                } + battery_width
-                    + if show_battery { 8. } else { 0. };
+            let mut fixed = if config.floating { 12. } else { 36. };
+            if config.media_visible {
+                fixed += cover_size + 16.;
+            }
+            if show_controls {
+                fixed += 78.;
+            }
+            if show_battery && !show_seek {
+                fixed += battery_width + 8.;
+            }
             let slot = if !config.floating {
                 let occupied = self
                     .spaces
@@ -717,14 +761,11 @@ impl App {
             } else {
                 None
             };
-            let text_width = if config.floating && self.lyric && !config.compact {
-                235.
-            } else {
-                preferred_text_width.min(slot.map_or(f64::INFINITY, |slot| {
+            let text_width = preferred_text_width
+                .min(slot.map_or(f64::INFINITY, |slot| {
                     (slot.width as f64 / scale - fixed).max(55.)
                 }))
-            }
-            .min((view.display.work.width() as f64 / scale - fixed - 16.).max(55.));
+                .min((view.display.work.width() as f64 / scale - fixed - 16.).max(55.));
             let (width, height, mut boxes) = if portrait {
                 let mut b = Boxes::default();
                 let mut y = header;
@@ -807,6 +848,14 @@ impl App {
                 boxes.size_toggle = r(logical_width - 30., 4., 24., 22., scale);
                 boxes.drag_grip = r((logical_width - 52.) / 2., 4., 52., 22., scale);
             }
+            let widths = if self.lyric {
+                self.title_line_widths.as_slice()
+            } else {
+                &self.title_line_widths[..1]
+            };
+            let (size, overflows) = fit_title(widths, boxes.media.width(), scale);
+            view.title_size = size;
+            view.title_overflows = boxes.media.width() > 0 && (self.lyric || !portrait) && overflows;
             let resized = width != view.width || height != view.height;
             if resized {
                 view.width = width;
@@ -1052,10 +1101,16 @@ impl App {
                         bottom: mid,
                         ..b.media
                     };
-                    if v.hover == 4 && !self.lyric && !portrait {
-                        c.scrolling_text(title_rect, &self.title, 11., t.text, hover_elapsed);
+                    if v.hover == 4 && v.title_overflows {
+                        c.scrolling_text(
+                            title_rect,
+                            &self.title,
+                            v.title_size,
+                            t.text,
+                            hover_elapsed,
+                        );
                     } else {
-                        c.text(title_rect, &self.title, 11., t.text, true, portrait, false);
+                        c.text(title_rect, &self.title, v.title_size, t.text, true, portrait, false);
                     }
                     c.text(
                         Rect {
@@ -1219,22 +1274,30 @@ impl App {
                 v.hover = hit;
                 v.hover_since = Instant::now();
                 changed = true;
-                if hit == 4
-                    && !(config.floating && config.vertical)
-                    && !self.lyric
-                    && paint::measure(&self.title, 11., v.scale) > v.boxes.media.width()
-                {
-                    unsafe {
-                        SetTimer(Some(self.root), 2, 33, None);
-                    }
-                }
                 // Submit immediately: the hover surface also becomes a native
                 // hit target over previously alpha-zero spaces.
                 self.paint_view(i);
             }
         }
         if changed {
+            self.sync_title_animation();
             self.update_overlay();
+        }
+    }
+    fn sync_title_animation(&mut self) {
+        let active = self
+            .views
+            .iter()
+            .any(|v| v.visible && v.hover == 4 && v.title_overflows);
+        if active != self.title_animating {
+            self.title_animating = active;
+            unsafe {
+                if active {
+                    SetTimer(Some(self.root), 2, 33, None);
+                } else {
+                    let _ = KillTimer(Some(self.root), 2);
+                }
+            }
         }
     }
     fn hide_overlay(&mut self) {
@@ -1648,15 +1711,10 @@ impl App {
                     return Some(LRESULT(0));
                 }
                 if _wp.0 == 2 {
-                    let mut active = false;
                     for v in &self.views {
-                        if v.visible && v.hover == 4 && !self.lyric {
-                            active = true;
+                        if v.visible && v.hover == 4 && v.title_overflows {
                             let _ = InvalidateRect(Some(v.hwnd), None, false);
                         }
-                    }
-                    if !active {
-                        let _ = KillTimer(Some(self.root), 2);
                     }
                     return Some(LRESULT(0));
                 }
@@ -1758,15 +1816,7 @@ impl App {
                         self.views[index].hover = hit;
                         self.views[index].hover_since = Instant::now();
                         let _ = InvalidateRect(Some(hwnd), None, false);
-                        let config = self.cfg();
-                        if hit == 4
-                            && !(config.floating && config.vertical)
-                            && !self.lyric
-                            && paint::measure(&self.title, 11., self.views[index].scale)
-                                > self.views[index].boxes.media.width()
-                        {
-                            SetTimer(Some(self.root), 2, 33, None);
-                        }
+                        self.sync_title_animation();
                     }
                     let enabled = match hit {
                         1 => self.state.media.previous,
