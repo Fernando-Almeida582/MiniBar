@@ -10,7 +10,7 @@ Um widget de mídia para Windows 10 e 11 com controles junto à barra de tarefas
 
 ## Edição Rust
 
-A [versão Rust 2.0.8](https://github.com/Fernando-Almeida582/MiniBar/releases/tag/v2.0.8) está disponível como pré-release para Windows x64. Ela usa APIs nativas do Windows e dispensa o runtime .NET. Consulte o [código e o guia de compilação](Rust/README.md).
+A [versão Rust 2.0.13](https://github.com/Fernando-Almeida582/MiniBar/releases/tag/v2.0.13) está disponível como pré-release para Windows x64. Ela usa APIs nativas do Windows e dispensa o runtime .NET. Consulte o [código e o guia de compilação](Rust/README.md).
 
 ## Baixar e executar
 
